@@ -486,6 +486,12 @@ _KATEX_BATCH_ROW_HEIGHT = 128
 # A batch is always drawn as at least this many rows: headless Chromium takes a window of one 112 px row for a smaller one and screenshots an EMPTY
 # picture (found in E9: the last formula of a document, a batch of one, came out blank).  The empty rows are cut off and thrown away.
 _KATEX_MIN_ROWS = 2
+# A formula taller than its row (a system of five lines of fractions, a three-storey fraction) would be cut off at the edges of the row - and spill
+# into its neighbour's row.  Its rows' outermost pixels are checked after the screenshot (``_touches_row_edge``); such a formula is drawn again
+# on its own, in a row this much higher (the page is 4 rows high - 512 px: the screenshot of one such row is ~30 MB at scale 3, as one 5-row batch).
+# A formula that does not fit even that goes to the fallback renderer with a WARNING (a lasting reason, like a formula KaTeX refuses: the document
+# is cached as any other).
+_KATEX_TALL_ROW_HEIGHT = 512
 # A headless screenshot of a local file needs none of these: no extensions, no network/sync/update helpers, no crash reporter (a crashpad handler
 # is one more process to leave behind and one more block of memory).  Measured on the bench: ~25 % less memory at the same picture (E4).
 _CHROMIUM_LEAN_FLAGS = (
@@ -647,6 +653,7 @@ def _render_katex_artifacts(
             temporary = Path(temp_dir)
             environment = {**_child_process_env(), "KATEX_CSS_PATH": str(stylesheet)}
             batch_size = _katex_batch_size()
+            clipped: list[tuple[str, float, str]] = []      # formulas taller than their row: drawn again, each on its own, in a tall row
             for batch_index in range(0, len(unique_requests), batch_size):
                 batch = unique_requests[batch_index:batch_index + batch_size]
                 # EX-15: a batch that fails (node, Chromium, a timeout) costs only its own formulas - the batches already rendered are kept
@@ -658,7 +665,7 @@ def _render_katex_artifacts(
                     break
                 try:
                     _render_katex_batch(
-                        batch, batch_index, node, chromium, script, temporary, environment, node_budget, rendered,
+                        batch, batch_index, node, chromium, script, temporary, environment, node_budget, rendered, clipped=clipped,
                     )
                 except subprocess.TimeoutExpired as exc:
                     # a hung node/Chromium: the next batch would hang the same way - the rest of the document uses the fallback
@@ -670,14 +677,53 @@ def _render_katex_artifacts(
                 except Exception as exc:
                     log.warning("KaTeX batch of %d formulas failed (%s): its formulas use the fallback renderer", len(batch), type(exc).__name__)
                     _note_temporary_failure(print_runtime.describe_failure(exc))
+            for offset, request in enumerate(clipped):
+                node_budget = _katex_time_left(8)
+                if node_budget <= 0.5:
+                    _note_temporary_failure("the document's browser budget is spent")
+                    break
+                still_clipped: list[tuple[str, float, str]] = []
+                try:
+                    _render_katex_batch(
+                        [request], 1000 + offset, node, chromium, script, temporary, environment, node_budget, rendered,
+                        clipped=still_clipped, row_height=_KATEX_TALL_ROW_HEIGHT, min_rows=1,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    log.warning("KaTeX tall-row batch timed out (%s): the rest of this document uses the fallback renderer", exc.cmd[0] if exc.cmd else "?")
+                    _note_temporary_failure(print_runtime.describe_failure(exc))
+                    if _katex_deadline.get() is not None:
+                        _katex_deadline.set(time.monotonic())
+                    break
+                except Exception as exc:
+                    log.warning("KaTeX tall-row batch failed (%s): its formula uses the fallback renderer", type(exc).__name__)
+                    _note_temporary_failure(print_runtime.describe_failure(exc))
+                else:
+                    if still_clipped:
+                        log.warning(
+                            "formula taller than %d px does not fit a KaTeX row; the fallback renderer draws it: %.80s", _KATEX_TALL_ROW_HEIGHT, request[0],
+                        )
+                        _KATEX_BROKEN.add(request[0])    # a lasting reason, not a failure of the browser: the document stays cacheable
     except Exception as exc:
         log.exception("KaTeX renderer unavailable: formulas use the fallback renderer")
         _note_temporary_failure(print_runtime.describe_failure(exc))
     return rendered
 
 
-def _render_katex_batch(batch, batch_index, node, chromium, script, temporary, environment, node_budget, rendered) -> None:
-    """One batch: node writes the page, Chromium screenshots it, the rows are cropped into ``rendered`` (formulas KaTeX refused are skipped)."""
+def _touches_row_edge(row, band: int) -> bool:
+    """Ink in the outermost ``band`` pixel rows of a row: a formula that is taller than its row (cut off, spilling into the next row)."""
+    alpha = row.getchannel("A")
+    width, height = alpha.size
+    band = max(1, min(band, height // 2))
+    return alpha.crop((0, 0, width, band)).getextrema()[1] > 0 or alpha.crop((0, height - band, width, height)).getextrema()[1] > 0
+
+
+def _render_katex_batch(
+    batch, batch_index, node, chromium, script, temporary, environment, node_budget, rendered,
+    *, clipped=None, row_height=_KATEX_BATCH_ROW_HEIGHT, min_rows=_KATEX_MIN_ROWS,
+) -> None:
+    """One batch: node writes the page, Chromium screenshots it, the rows are cropped into ``rendered`` (formulas KaTeX refused are skipped).
+
+    A row that has ink on its outermost pixel rows (the formula is taller than the row) is not stored: its request is appended to ``clipped``."""
     html = print_runtime.run_child(
         [node, str(script)],
         input=json.dumps({
@@ -689,8 +735,8 @@ def _render_katex_batch(batch, batch_index, node, chromium, script, temporary, e
                 }
                 for latex, font_size, color in batch
             ],
-            "rowHeight": _KATEX_BATCH_ROW_HEIGHT,
-            "minRows": _KATEX_MIN_ROWS,
+            "rowHeight": row_height,
+            "minRows": min_rows,
         }),
         text=True,
         check=True,
@@ -709,7 +755,7 @@ def _render_katex_batch(batch, batch_index, node, chromium, script, temporary, e
     chromium_budget = _katex_time_left(20)
     if chromium_budget <= 0.5:
         raise subprocess.TimeoutExpired([chromium], 0)
-    rows_drawn = max(len(batch), _KATEX_MIN_ROWS)   # the rows the page has (the node script adds empty ones up to the minimum)
+    rows_drawn = max(len(batch), min_rows)   # the rows the page has (the node script adds empty ones up to the minimum)
     html_path = temporary / f"formula-{batch_index}.html"
     png_path = temporary / f"formula-{batch_index}.png"
     browser_profile = temporary / f"chromium-profile-{batch_index}"
@@ -728,7 +774,7 @@ def _render_katex_batch(batch, batch_index, node, chromium, script, temporary, e
             "--hide-scrollbars",
             f"--force-device-scale-factor={print_runtime.katex_scale()}",
             "--default-background-color=00000000",
-            f"--window-size=1600,{_KATEX_BATCH_ROW_HEIGHT * rows_drawn}",
+            f"--window-size=1600,{row_height * rows_drawn}",
             f"--screenshot={png_path}",
             html_path.as_uri(),
         ],
@@ -748,6 +794,9 @@ def _render_katex_batch(batch, batch_index, node, chromium, script, temporary, e
         top = round(screenshot.height * row_index / rows_drawn)
         bottom = round(screenshot.height * (row_index + 1) / rows_drawn)
         row = screenshot.crop((0, top, screenshot.width, bottom))
+        if clipped is not None and _touches_row_edge(row, print_runtime.katex_scale()):
+            clipped.append(request)
+            continue
         row_buffer = BytesIO()
         row.save(row_buffer, format="PNG")
         png = _crop_transparent_math_png(
