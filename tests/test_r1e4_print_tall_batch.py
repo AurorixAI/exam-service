@@ -148,3 +148,58 @@ def test_the_page_script_keeps_the_rows_apart():
 
 def test_the_render_version_was_raised_for_the_new_picture():
     assert print_runtime.RENDER_REV not in {"r1-katex", "r2-katex-large", "r3-katex-lead-task"}
+
+
+def _row_with_ink_at(css_from_edge: float, *, edge: str):
+    """A row of 128 CSS px x 1600 whose only ink is a bar ``css_from_edge`` CSS px away from the given edge (the gap between storeys on the edge)."""
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGBA", (1600 * SCALE, 128 * SCALE), (0, 0, 0, 0))
+    gap = round(css_from_edge * SCALE)
+    box = {
+        "top": (100, gap, 400, gap + 20), "bottom": (100, 128 * SCALE - gap - 20, 400, 128 * SCALE - gap - 1),
+        "right": (1600 * SCALE - gap - 20, 40, 1600 * SCALE - gap - 1, 80),
+    }[edge]
+    ImageDraw.Draw(image).rectangle(box, fill=(16, 27, 53, 255))
+    return image
+
+
+BAND = round(print_pdf._KATEX_EDGE_BAND_CSS_PX * SCALE)
+
+
+@pytest.mark.parametrize("edge", ["top", "bottom"])
+def test_ink_a_few_pixels_from_the_row_edge_counts_as_touching_it(edge):
+    assert print_pdf._touches_row_edge(_row_with_ink_at(3, edge=edge), BAND)
+    assert not print_pdf._touches_row_edge(_row_with_ink_at(3, edge=edge), SCALE)       # the old one-pixel band missed it
+    assert not print_pdf._touches_row_edge(_row_with_ink_at(print_pdf._KATEX_EDGE_BAND_CSS_PX + 2, edge=edge), BAND)   # free padding: no false alarm
+
+
+def test_the_band_is_half_the_padding_of_the_page_row():
+    script = (ROOT / "scripts" / "render_katex_html.cjs").read_text()
+    padding = int(re.search(r"padding:\s*(\d+)px", script).group(1))
+    assert print_pdf._KATEX_EDGE_BAND_CSS_PX * 2 == padding
+
+
+def test_ink_at_the_right_edge_counts_as_wider_than_the_window():
+    assert print_pdf._touches_right_edge(_row_with_ink_at(0, edge="right"), BAND)
+    assert not print_pdf._touches_right_edge(_row_with_ink_at(print_pdf._KATEX_EDGE_BAND_CSS_PX + 2, edge="right"), BAND)
+    assert not print_pdf._touches_right_edge(_row_with_ink_at(3, edge="top"), BAND)
+
+
+def test_a_formula_cut_at_the_right_goes_to_the_fallback_at_once_without_a_higher_row(monkeypatch, document, caplog):
+    TallFake(monkeypatch)
+    wide = _formulas([60])[0]
+    ordinary = _formulas([60])[0][0].replace("f0", "f1"), 12.5, COLOR
+    # the fake draws bars at x 20..160 (nothing at the right edge): the first row asked about reports a right-edge hit, the second none
+    calls = []
+
+    def right(row, band):
+        calls.append(1)
+        return len(calls) == 1
+
+    monkeypatch.setattr(print_pdf, "_touches_right_edge", right)
+    with caplog.at_level(logging.WARNING, logger="src.domain.print_pdf"):
+        done = print_pdf._render_katex_artifacts([wide, ordinary])
+    assert set(done) == {ordinary} and wide[0] in print_pdf._KATEX_BROKEN
+    assert any("does not fit a KaTeX row" in r.getMessage() for r in caplog.records)
+    assert not document.temporary_failures

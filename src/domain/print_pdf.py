@@ -719,12 +719,29 @@ def _render_katex_artifacts(
     return rendered
 
 
+# A row is 12 CSS px padded (render_katex_html.cjs).  Ink in the outer half of that padding means the formula is not centred in free space but
+# reaches the cut edge of its row: a gap between the storeys of a tall formula can sit exactly on the edge, so a 1-pixel band would miss it.
+_KATEX_EDGE_BAND_CSS_PX = 6
+
+
+def _ink_in(alpha, box) -> bool:
+    return alpha.crop(box).getextrema()[1] > 0
+
+
 def _touches_row_edge(row, band: int) -> bool:
-    """Ink in the outermost ``band`` pixel rows of a row: a formula that is taller than its row (cut off, spilling into the next row)."""
+    """Ink in the top or bottom ``band`` pixel rows of a row: a formula that is taller than its row (cut off, spilling into the next row)."""
     alpha = row.getchannel("A")
     width, height = alpha.size
     band = max(1, min(band, height // 2))
-    return alpha.crop((0, 0, width, band)).getextrema()[1] > 0 or alpha.crop((0, height - band, width, height)).getextrema()[1] > 0
+    return _ink_in(alpha, (0, 0, width, band)) or _ink_in(alpha, (0, height - band, width, height))
+
+
+def _touches_right_edge(row, band: int) -> bool:
+    """Ink in the rightmost ``band`` pixel columns of a row: a formula wider than the window (cut off at the right)."""
+    alpha = row.getchannel("A")
+    width, height = alpha.size
+    band = max(1, min(band, width // 2))
+    return _ink_in(alpha, (width - band, 0, width, height))
 
 
 def _render_katex_batch(
@@ -805,9 +822,16 @@ def _render_katex_batch(
         top = round(screenshot.height * row_index / rows_drawn)
         bottom = round(screenshot.height * (row_index + 1) / rows_drawn)
         row = screenshot.crop((0, top, screenshot.width, bottom))
-        if clipped is not None and _touches_row_edge(row, print_runtime.katex_scale()):
-            clipped.append(request)
-            continue
+        if clipped is not None:
+            band = round(_KATEX_EDGE_BAND_CSS_PX * print_runtime.katex_scale())
+            if _touches_right_edge(row, band):
+                # wider than the window: a higher row does not help and the window width is not changed - this formula goes to the fallback
+                log.warning("formula wider than the window does not fit a KaTeX row; the fallback renderer draws it: %.80s", request[0])
+                _KATEX_BROKEN.add(request[0])
+                continue
+            if _touches_row_edge(row, band):
+                clipped.append(request)
+                continue
         row_buffer = BytesIO()
         row.save(row_buffer, format="PNG")
         png = _crop_transparent_math_png(

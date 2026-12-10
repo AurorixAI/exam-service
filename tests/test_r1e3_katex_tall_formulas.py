@@ -111,3 +111,27 @@ def test_a_neighbour_of_a_tall_formula_has_no_stray_ink_of_it(document):
     mixed = print_pdf._render_katex_artifacts([(CHAIN, 12.5, COLOR), (small, 12.5, COLOR), (_system(7), 12.5, COLOR)])
     beside = mixed[(small, 12.5, COLOR)]
     assert Image.open(BytesIO(beside.png)).size == Image.open(BytesIO(alone.png)).size
+
+
+def test_a_system_whose_gap_between_storeys_sits_on_the_row_edge_is_still_drawn_again(document):
+    """R1-E5: a system of five lines leaves its ink ~1.7 CSS px from the edge of the 128 px row (the gap between the storeys is on the edge, the cut
+    is invisible in the picture): a band of one pixel missed it and it was printed cut.  The band is half the row's padding (6 CSS px)."""
+    launches, state = document
+    latex = _system(5)
+    result = print_pdf._render_katex_artifacts([(latex, 12.5, COLOR)])
+    assert (latex, 12.5, COLOR) in result and _edges_empty(result[(latex, 12.5, COLOR)])
+    assert launches.count("chromium") == 2          # the ordinary row, then the higher row: the formula was not kept from the first drawing
+    assert not state.temporary_failures
+
+
+def test_a_formula_wider_than_the_window_goes_to_the_fallback_with_a_warning_and_a_long_ordinary_one_is_drawn(document, caplog):
+    launches, state = document
+    wide = "+".join(rf"\frac{{{i}}}{{{i + 1}}}x^{{{i}}}" for i in range(1, 61))       # 60 terms: far beyond 1600 CSS px
+    long_but_fine = "+".join(rf"\frac{{{i}}}{{{i + 1}}}" for i in range(1, 13))
+    with caplog.at_level(logging.WARNING, logger="src.domain.print_pdf"):
+        result = print_pdf._render_katex_artifacts([(wide, 12.5, COLOR), (long_but_fine, 12.5, COLOR)])
+    assert (wide, 12.5, COLOR) not in result and wide in print_pdf._KATEX_BROKEN
+    assert any("does not fit a KaTeX row" in r.getMessage() for r in caplog.records)
+    assert (long_but_fine, 12.5, COLOR) in result and long_but_fine not in print_pdf._KATEX_BROKEN
+    assert launches.count("chromium") == 1          # a higher row does not help a wide formula: no second drawing, the window width is not changed
+    assert not state.temporary_failures
