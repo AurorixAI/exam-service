@@ -1197,6 +1197,7 @@ def _void_print_package_for_cancelled_lesson(
     package = db.query(ExamPrintPackage).filter(ExamPrintPackage.exam_id == exam.id).first()
     if package:
         package.status = "voided"
+        print_cache.drop_package(db, package.id)
     _reset_lobby_to_draft(
         db,
         exam,
@@ -2082,6 +2083,7 @@ def _release_untouched_exam(db: Session, exam: GeneratedExam, *, event_type: str
         package = db.query(ExamPrintPackage).filter(ExamPrintPackage.exam_id == exam.id).first()
         if package:
             package.status = "voided"
+            print_cache.drop_package(db, package.id)
     _reset_lobby_to_draft(
         db,
         exam,

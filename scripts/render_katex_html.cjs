@@ -49,6 +49,7 @@ process.stdout.write(`<!doctype html>
         padding: 12px;
         line-height: 1;
         white-space: nowrap;
+        overflow: hidden;   /* a formula taller than its row is cut at ITS row (its ink then touches the edge), it never spills into the neighbour's row */
       }
       .formula-row .katex { font-size: 1em; }
     </style>

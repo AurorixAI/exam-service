@@ -86,8 +86,8 @@ def test_a_tall_formula_and_its_neighbours_are_drawn_again_alone_and_all_come_ou
     mix = [r"\frac{3}{8}", _system(7), r"x^2+1"]
     result = print_pdf._render_katex_artifacts([(f, 12.5, COLOR) for f in mix])
     assert len(result) == 3 and all(_edges_empty(a) for a in result.values())
-    # the batch, then each formula whose row has ink on its edge, alone: the tall one and the neighbours it spills into (never the other batches)
-    assert 2 <= launches.count("chromium") <= 1 + len(mix)
+    # the batch, then ONE more start for the tall formula alone: rows are ``overflow: hidden`` (E-2), so its neighbours are not «infected» and not drawn again
+    assert launches.count("chromium") == 2
 
 
 def test_a_formula_beyond_the_tall_row_goes_to_the_fallback_with_a_warning_and_the_document_stays_cacheable(document, caplog):
@@ -98,3 +98,16 @@ def test_a_formula_beyond_the_tall_row_goes_to_the_fallback_with_a_warning_and_t
     assert (huge, 12.5, COLOR) not in result
     assert any("does not fit a KaTeX row" in r.getMessage() for r in caplog.records)
     assert huge in print_pdf._KATEX_BROKEN and not state.temporary_failures       # a lasting reason, not a failure of the browser
+
+
+def test_a_neighbour_of_a_tall_formula_has_no_stray_ink_of_it(document):
+    """E-2: before, a tall formula spilled into the row below (a stray «1» was printed under a fraction of the options): now rows are cut at their
+    own edges and a neighbour comes out exactly as when it is drawn alone."""
+    from PIL import Image
+
+    small = r"\dfrac{9}{7}"
+    alone = print_pdf._render_katex_artifacts([(small, 12.5, COLOR)])[(small, 12.5, COLOR)]
+    print_pdf._MATH_ARTIFACT_CACHE.clear()
+    mixed = print_pdf._render_katex_artifacts([(CHAIN, 12.5, COLOR), (small, 12.5, COLOR), (_system(7), 12.5, COLOR)])
+    beside = mixed[(small, 12.5, COLOR)]
+    assert Image.open(BytesIO(beside.png)).size == Image.open(BytesIO(alone.png)).size

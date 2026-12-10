@@ -76,6 +76,17 @@ def _apply_migrations_safely() -> None:
         migration_engine.dispose()
 
 
+def _prune_print_cache() -> None:
+    """READY-1 E-3: in the background at start, remove cached PDFs of earlier renderer versions and of voided packages (a plain DELETE, no browser)."""
+    from src.domain import print_cache
+
+    db = SessionLocal()
+    try:
+        print_cache.prune(db)
+    finally:
+        db.close()
+
+
 def _start_print_renderer_probe() -> None:
     """READY-1 E1/E6: create the container's print home and draw ONE formula through Chromium in the BACKGROUND (the service is ready at once).
 
@@ -87,6 +98,8 @@ def _start_print_renderer_probe() -> None:
         print_runtime.print_home()
     except OSError:
         log.exception("cannot create the print home: Chromium will not start")
+    if print_runtime.cache_enabled():
+        threading.Thread(target=_prune_print_cache, name="print-cache-prune", daemon=True).start()
     if not print_runtime.startup_probe_enabled():
         return
     threading.Thread(target=print_pdf.probe_print_renderer, name="print-probe", daemon=True).start()

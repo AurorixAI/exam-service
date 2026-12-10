@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from src.models.exam_models import ExamPrintPdf
+from src.models.exam_models import ExamPrintPackage, ExamPrintPdf
 
 from . import print_runtime
 
@@ -60,3 +60,31 @@ def write(db: Session, package_id: str, snapshot_sha256: str, kind: str, variant
     except Exception:  # noqa: BLE001 - not stored: the next request draws it again
         log.exception("print PDF cache: write failed (the PDF is still returned)")
         db.rollback()
+
+
+def drop_package(db: Session, package_id: str) -> None:
+    """A voided package is never printed again (a new delivery is a clone with its own package): its PDFs go in the same transaction.
+    The caller commits.  A twin package with the same snapshot only draws its file once more."""
+    db.execute(delete(ExamPrintPdf).where(ExamPrintPdf.package_id == package_id))
+
+
+def prune(db: Session) -> int:
+    """At start: rows of earlier renderer versions (their key is never asked for again) and rows of voided packages (voided before ``drop_package``
+    existed).  One DELETE; two workers doing it at once is harmless (the second finds nothing).  Never raises: the cache is not worth a start.
+    Returns the number of rows removed."""
+    try:
+        voided = select(ExamPrintPackage.id).where(ExamPrintPackage.status == "voided")
+        result = db.execute(
+            delete(ExamPrintPdf).where(
+                (ExamPrintPdf.render_rev != print_runtime.RENDER_REV) | ExamPrintPdf.package_id.in_(voided)
+            )
+        )
+        db.commit()
+        removed = int(result.rowcount or 0)
+        if removed:
+            log.info("print PDF cache: %d rows of earlier renderer versions or voided packages removed", removed)
+        return removed
+    except Exception:  # noqa: BLE001
+        log.exception("print PDF cache: cleaning failed (nothing is lost, it is tried again at the next start)")
+        db.rollback()
+        return 0

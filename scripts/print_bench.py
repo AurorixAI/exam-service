@@ -4,7 +4,8 @@
     python scripts/print_bench.py load  KIT N [--rounds 1] [--retry-window 180]    N requests at once through 2 «workers» x 3 heavy slots
     python scripts/print_bench.py cgroup                                            memory.peak / memory.current of this container (bytes)
 
-KIT: ``fractions`` (fractions and roots), ``systems`` (systems with ``cases``), ``figures`` (task figures and long formulas).
+KIT: ``fractions`` (fractions and roots), ``systems`` (systems with ``cases``), ``figures`` (task figures and long formulas),
+``tall`` (every 4th task a formula taller than a KaTeX row; ``--tasks 40`` = the Э-2 document: 40 tasks, 10 tall formulas).
 KIND: ``student`` | ``key``.  It never touches a database: the snapshot is built in memory, like the control fixture of the template.
 Run it as the service user inside the built image (the same user, HOME and limits as on the server)."""
 from __future__ import annotations
@@ -42,6 +43,14 @@ def _png(seed: int) -> str:
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
+def _chain(*numbers: int) -> str:
+    """A continued fraction 1/(n1 + 1/(n2 + ...)): as many storeys as numbers (tall formulas of the ``tall`` kit)."""
+    out = str(numbers[-1])
+    for number in reversed(numbers[:-1]):
+        out = r"\cfrac{1}{%d + %s}" % (number, out)
+    return out
+
+
 def _tasks(kit: str, count: int = 20, seed: int = 0) -> list[dict]:
     """``seed`` 0: the fixed kit (the samples); another seed: other numbers - other formulas, so that the formula cache of a process does not help."""
     rnd = random.Random(2026 + seed * 7919)
@@ -50,7 +59,7 @@ def _tasks(kit: str, count: int = 20, seed: int = 0) -> list[dict]:
     for i in range(count):
         n = i + 1
         a, b, c, d = (rnd.randint(2, high) for _ in range(4))
-        task = {"task_id": f"{kit}-{n}", "skill_name": {"fractions": "Дроби и корни", "systems": "Системы уравнений", "figures": "Планиметрия"}[kit]}
+        task = {"task_id": f"{kit}-{n}", "skill_name": {"fractions": "Дроби и корни", "systems": "Системы уравнений", "figures": "Планиметрия", "tall": "Системы и многоэтажные дроби"}[kit]}
         if kit == "fractions":
             task.update(
                 question_text="Вычислите значение выражения.",
@@ -67,6 +76,26 @@ def _tasks(kit: str, count: int = 20, seed: int = 0) -> list[dict]:
                 question_text="Упростите выражение и запишите ответ.",
                 question_latex=rf"\sqrt{{{a * a}x^4}} + \frac{{{b}}}{{{c}}}x^2",
                 correct_answer=f"{a}x²", correct_answer_latex=rf"{a}x^2 + \frac{{{b}}}{{{c}}}x^2", distractor_meta=[],
+            )
+        elif kit == "tall":
+            # READY-1 R1-A rev3 Э-2: every 4th task of a 40-task document carries a TALL formula (taller than a 128 px KaTeX row),
+            # the others are short fractions (the neighbours that a tall formula spills into)
+            if n % 4:
+                question_latex = rf"\frac{{{a}}}{{{b}}} + \frac{{{c}}}{{{d}}}"
+            else:
+                question_latex = [
+                    _chain(a, b, c, d, a, b, c),                             # a continued fraction, seven storeys: a bit taller than a row
+                    _chain(a, b, c, d, a, b, c, d, a, b),                    # ten storeys: higher than 256 px
+                    rf"\sqrt{{\frac{{{a}}}{{{b}}} + {_chain(c, d, a, b, c, d)}}}",
+                    rf"\begin{{pmatrix}} \dfrac{{{a}}}{{{b}}} & \dfrac{{{c}}}{{{d}}} \\ \dfrac{{{b}}}{{{c}}} & \dfrac{{{d}}}{{{a}}} \\ \dfrac{{{a}}}{{{c}}} & \dfrac{{{b}}}{{{d}}} \\ \dfrac{{{c}}}{{{a}}} & \dfrac{{{d}}}{{{b}}} \end{{pmatrix}}",
+                    r"\begin{pmatrix}" + r" \\ ".join(rf"\dfrac{{{a + k}}}{{{b + k}}} & \dfrac{{{c + k}}}{{{d + k}}}" for k in range(8)) + r"\end{pmatrix}",   # eight rows: higher than 256 px
+                ][(n // 4) % 5]
+            task.update(
+                question_text="Решите задачу.",
+                question_latex=question_latex,
+                correct_answer=f"{a}/{b}", correct_answer_latex=rf"\frac{{{a}}}{{{b}}}",
+                answer_options=[f"{a}/{b}", f"{b}/{a}", f"{a + 1}/{b}", f"{a}/{b + 1}"],
+                answer_options_latex=[rf"\frac{{{a}}}{{{b}}}", rf"\frac{{{b}}}{{{a}}}", rf"\frac{{{a + 1}}}{{{b}}}", rf"\frac{{{a}}}{{{b + 1}}}"],
             )
         elif kit == "systems":
             task.update(
@@ -119,10 +148,10 @@ def _pages(pdf: bytes) -> int:
     return len(re.findall(rb"/Type\s*/Page(?![s\w])", pdf))
 
 
-def render_one(kit: str, kind: str, variant: int = 1, out: str | None = None, snap: dict | None = None) -> dict:
+def render_one(kit: str, kind: str, variant: int = 1, out: str | None = None, snap: dict | None = None, tasks: int = 20) -> dict:
     from src.domain import print_pdf
 
-    snap = snap or snapshot(kit)
+    snap = snap or snapshot(kit, tasks)
     started = time.perf_counter()
     cacheable = None
     if hasattr(print_pdf, "render_print_pdf"):
@@ -252,7 +281,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("render")
-    r.add_argument("kit"); r.add_argument("kind"); r.add_argument("--variant", type=int, default=1); r.add_argument("--out")
+    r.add_argument("kit"); r.add_argument("kind"); r.add_argument("--variant", type=int, default=1); r.add_argument("--out"); r.add_argument("--tasks", type=int, default=20)
     l = sub.add_parser("load")
     l.add_argument("kit"); l.add_argument("n", type=int); l.add_argument("--retry-window", type=float, default=180.0)
     sub.add_parser("cgroup")
@@ -260,7 +289,7 @@ def main() -> None:
     if args.cmd == "render":
         before = cgroup()
         with AnonSampler() as sampler:
-            row = render_one(args.kit, args.kind, args.variant, args.out)
+            row = render_one(args.kit, args.kind, args.variant, args.out, tasks=args.tasks)
         row["anon_peak_mb"] = sampler.peak_mb
         after = cgroup()
         row["cgroup_peak_mb"] = round((after["memory.peak"] or 0) / 1048576, 1) if after["memory.peak"] is not None else None

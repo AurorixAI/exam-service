@@ -486,12 +486,13 @@ _KATEX_BATCH_ROW_HEIGHT = 128
 # A batch is always drawn as at least this many rows: headless Chromium takes a window of one 112 px row for a smaller one and screenshots an EMPTY
 # picture (found in E9: the last formula of a document, a batch of one, came out blank).  The empty rows are cut off and thrown away.
 _KATEX_MIN_ROWS = 2
-# A formula taller than its row (a system of five lines of fractions, a three-storey fraction) would be cut off at the edges of the row - and spill
-# into its neighbour's row.  Its rows' outermost pixels are checked after the screenshot (``_touches_row_edge``); such a formula is drawn again
-# on its own, in a row this much higher (the page is 4 rows high - 512 px: the screenshot of one such row is ~30 MB at scale 3, as one 5-row batch).
-# A formula that does not fit even that goes to the fallback renderer with a WARNING (a lasting reason, like a formula KaTeX refuses: the document
-# is cached as any other).
-_KATEX_TALL_ROW_HEIGHT = 512
+# A formula taller than its row (a system of five lines of fractions, a three-storey fraction) would be cut off at the edges of the row.  Rows are
+# ``overflow: hidden``, so it cannot spill into its neighbours; its ink on the outermost pixel rows is checked after the screenshot
+# (``_touches_row_edge``).  ALL such formulas of a document are drawn again together (R3 E-2): in rows of 256 px, as many per browser start as
+# an ordinary batch has pixels (3), and what is still cut off one by one in a 512 px row (the page is 4 rows high; a screenshot of one such row
+# is ~30 MB at scale 3).  A formula that does not fit even that goes to the fallback renderer with a WARNING (a lasting reason, like a formula
+# KaTeX refuses: the document is cached as any other).
+_KATEX_TALL_ROW_HEIGHTS = (256, 512)
 # A headless screenshot of a local file needs none of these: no extensions, no network/sync/update helpers, no crash reporter (a crashpad handler
 # is one more process to leave behind and one more block of memory).  Measured on the bench: ~25 % less memory at the same picture (E4).
 _CHROMIUM_LEAN_FLAGS = (
@@ -535,6 +536,7 @@ class _DocumentState:
     def __init__(self) -> None:
         self.temporary_failures = 0
         self.first_detail = ""
+        self.browser_runs = 0      # screenshots Chromium really made for this document (a document without formulas proves nothing about the browser)
 
     def note(self, detail: str) -> None:
         self.temporary_failures += 1
@@ -543,6 +545,12 @@ class _DocumentState:
 
 
 _document_state: ContextVar[_DocumentState | None] = ContextVar("document_state", default=None)
+
+
+def _note_browser_success() -> None:
+    state = _document_state.get()
+    if state is not None:
+        state.browser_runs += 1
 
 
 def _note_temporary_failure(detail: str) -> None:
@@ -653,56 +661,58 @@ def _render_katex_artifacts(
             temporary = Path(temp_dir)
             environment = {**_child_process_env(), "KATEX_CSS_PATH": str(stylesheet)}
             batch_size = _katex_batch_size()
-            clipped: list[tuple[str, float, str]] = []      # formulas taller than their row: drawn again, each on its own, in a tall row
+
+            def run_pack(pack, pack_index, clipped_out, label, **kwargs) -> bool:
+                """One browser start for ``pack``.  False = stop the document's browser work (budget spent / a hung browser).
+                EX-15: a pack that fails (node, Chromium, a timeout) costs only its own formulas - the packs already rendered are kept."""
+                node_budget = _katex_time_left(8)
+                if node_budget <= 0.5:
+                    log.warning("KaTeX budget of the document is spent: the rest of its formulas go to the fallback renderer")
+                    _note_temporary_failure("the document's browser budget is spent")
+                    return False
+                try:
+                    _render_katex_batch(
+                        pack, pack_index, node, chromium, script, temporary, environment, node_budget, rendered, clipped=clipped_out, **kwargs,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    # a hung node/Chromium: the next pack would hang the same way - the rest of the document uses the fallback
+                    log.warning("KaTeX %s timed out (%s): the rest of this document uses the fallback renderer", label, exc.cmd[0] if exc.cmd else "?")
+                    _note_temporary_failure(print_runtime.describe_failure(exc))
+                    if _katex_deadline.get() is not None:
+                        _katex_deadline.set(time.monotonic())
+                    return False
+                except Exception as exc:
+                    log.warning("KaTeX %s of %d formulas failed (%s): its formulas use the fallback renderer", label, len(pack), type(exc).__name__)
+                    _note_temporary_failure(print_runtime.describe_failure(exc))
+                return True
+
+            # Pass 1: the whole document in ordinary rows.  Formulas whose ink touches the edge of their row are collected (``clipped``).
+            clipped: list[tuple[str, float, str]] = []
             for batch_index in range(0, len(unique_requests), batch_size):
-                batch = unique_requests[batch_index:batch_index + batch_size]
-                # EX-15: a batch that fails (node, Chromium, a timeout) costs only its own formulas - the batches already rendered are kept
-                # and the next one is tried; the document's time budget ends the whole thing, whatever fails.
-                node_budget = _katex_time_left(8)
-                if node_budget <= 0.5:
-                    log.warning("KaTeX budget of the document is spent: %d formulas go to the fallback renderer", len(unique_requests) - batch_index)
-                    _note_temporary_failure("the document's browser budget is spent")
+                if not run_pack(unique_requests[batch_index:batch_index + batch_size], batch_index, clipped, "batch"):
                     break
-                try:
-                    _render_katex_batch(
-                        batch, batch_index, node, chromium, script, temporary, environment, node_budget, rendered, clipped=clipped,
-                    )
-                except subprocess.TimeoutExpired as exc:
-                    # a hung node/Chromium: the next batch would hang the same way - the rest of the document uses the fallback
-                    log.warning("KaTeX batch timed out (%s): the rest of this document uses the fallback renderer", exc.cmd[0] if exc.cmd else "?")
-                    _note_temporary_failure(print_runtime.describe_failure(exc))
-                    if _katex_deadline.get() is not None:
-                        _katex_deadline.set(time.monotonic())
+            # Pass 2 and 3: ALL of the clipped formulas of the document are drawn again TOGETHER, in higher rows, as few browser starts as the memory
+            # rule allows: a start never draws a bigger screenshot than an ordinary batch (``batch_size`` rows of 128 px) - 3 rows of 256 px, then
+            # whatever does not fit 256 px one by one in a 512 px row.  What does not fit even that goes to the fallback renderer (a lasting reason).
+            pending = clipped
+            for tier, row_height in enumerate(_KATEX_TALL_ROW_HEIGHTS):
+                if not pending:
                     break
-                except Exception as exc:
-                    log.warning("KaTeX batch of %d formulas failed (%s): its formulas use the fallback renderer", len(batch), type(exc).__name__)
-                    _note_temporary_failure(print_runtime.describe_failure(exc))
-            for offset, request in enumerate(clipped):
-                node_budget = _katex_time_left(8)
-                if node_budget <= 0.5:
-                    _note_temporary_failure("the document's browser budget is spent")
-                    break
+                per_start = max(1, batch_size * _KATEX_BATCH_ROW_HEIGHT // row_height)
                 still_clipped: list[tuple[str, float, str]] = []
-                try:
-                    _render_katex_batch(
-                        [request], 1000 + offset, node, chromium, script, temporary, environment, node_budget, rendered,
-                        clipped=still_clipped, row_height=_KATEX_TALL_ROW_HEIGHT, min_rows=1,
-                    )
-                except subprocess.TimeoutExpired as exc:
-                    log.warning("KaTeX tall-row batch timed out (%s): the rest of this document uses the fallback renderer", exc.cmd[0] if exc.cmd else "?")
-                    _note_temporary_failure(print_runtime.describe_failure(exc))
-                    if _katex_deadline.get() is not None:
-                        _katex_deadline.set(time.monotonic())
-                    break
-                except Exception as exc:
-                    log.warning("KaTeX tall-row batch failed (%s): its formula uses the fallback renderer", type(exc).__name__)
-                    _note_temporary_failure(print_runtime.describe_failure(exc))
-                else:
-                    if still_clipped:
-                        log.warning(
-                            "formula taller than %d px does not fit a KaTeX row; the fallback renderer draws it: %.80s", _KATEX_TALL_ROW_HEIGHT, request[0],
-                        )
-                        _KATEX_BROKEN.add(request[0])    # a lasting reason, not a failure of the browser: the document stays cacheable
+                for offset in range(0, len(pending), per_start):
+                    if not run_pack(
+                        pending[offset:offset + per_start], 1000 * (tier + 1) + offset, still_clipped, "tall-row batch",
+                        row_height=row_height, min_rows=1,
+                    ):
+                        still_clipped = []
+                        break
+                pending = still_clipped
+            for request in pending:
+                log.warning(
+                    "formula taller than %d px does not fit a KaTeX row; the fallback renderer draws it: %.80s", _KATEX_TALL_ROW_HEIGHTS[-1], request[0],
+                )
+                _KATEX_BROKEN.add(request[0])    # a lasting reason, not a failure of the browser: the document stays cacheable
     except Exception as exc:
         log.exception("KaTeX renderer unavailable: formulas use the fallback renderer")
         _note_temporary_failure(print_runtime.describe_failure(exc))
@@ -782,6 +792,7 @@ def _render_katex_batch(
         timeout=chromium_budget,
         env=_child_process_env(),
     )
+    _note_browser_success()
     from PIL import Image as PillowImage
 
     dpi = _katex_raster_dpi()
@@ -2289,6 +2300,8 @@ def render_print_pdf(snapshot: dict[str, Any], variant_number: int, *, key: bool
             "key" if key else "student",
         )
         print_runtime.note_fallback_event()
+    elif state.browser_runs:
+        print_runtime.note_real_print_ok()   # E-4: a document really drawn through Chromium clears «degraded» left by a failed start-up probe
     return PrintResult(pdf, cacheable=not state.temporary_failures, stored=stored)
 
 

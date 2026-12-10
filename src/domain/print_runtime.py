@@ -34,7 +34,7 @@ from src.core import business_clock
 log = logging.getLogger(__name__)
 
 # Version of what the renderer draws.  It is part of the key of a cached PDF: change it with any change of the layout, the fonts or the formulas.
-RENDER_REV = "r3-katex-lead-task"
+RENDER_REV = "r4-katex-tall-rows"
 
 DEFAULT_KATEX_BATCH = 6
 DEFAULT_KATEX_SCALE = 3
@@ -287,6 +287,19 @@ def write_probe_result(ok: bool, detail: str, chromium: str = "") -> None:
         os.replace(temporary, path)
     except OSError:
         log.exception("cannot record the print probe result")
+
+
+def note_real_print_ok() -> None:
+    """A document was really drawn through Chromium without a passing failure: a failed start-up probe no longer holds ``degraded`` (E-4).
+
+    The probe file is rewritten only when it says «failed» (the usual document does one cheap read); the Chromium version it names stays."""
+    try:
+        probe = read_probe_result()
+        if probe is not None and not probe.get("ok", False):
+            write_probe_result(True, "recovered: a document was printed through Chromium", str(probe.get("chromium") or ""))
+            log.info("print renderer: a real document was printed - the failed start-up probe no longer counts")
+    except Exception:  # noqa: BLE001 - a health note must never fail a print
+        log.exception("cannot clear the failed print probe")
 
 
 def read_probe_result() -> dict[str, Any] | None:
