@@ -122,6 +122,17 @@ Swagger UI (только `development`): http://localhost:8003/docs
 `python -m tests.load.class_load --students 60 --pg … --redis …`; тот же набор как pytest — `tests/test_class_load_pg.py`
 (пропускается без `EXAM_LOAD_PG_URL` / `EXAM_LOAD_REDIS_URL`, см. docstring).
 
+### Печать PDF: один браузер, кэш, выключатели (READY-1 R1-A, часть Э)
+
+Формулы печатного бланка рисует node + Chromium (KaTeX); без него формулы рисует запасной рендер (matplotlib) - вид другой.
+
+- Постоянный `HOME` дочерних процессов - `EXAM_PRINT_HOME` (по умолчанию `<tmp>/exam-print-home-<uid>`, права 0700): без записываемого `HOME` Chromium 156 выходит с кодом 133. Там же замок `browser.lock`, счётчик `fallback-events` и результат пробы `probe.json`.
+- Один браузер на контейнер (замок `flock` на весь документ, ожидание 25 с, затем 503 `Retry-After: 5`); бюджет документа 60 с считается после взятия замка. Дочерние процессы - в своей группе, `nice` 10, группа убивается целиком.
+- Готовый PDF - в таблице `exam_print_pdfs` (миграция 019): ключ = `snapshot_sha256` + вид + номер варианта + `RENDER_REV` (константа в `src/domain/print_runtime.py`; меняется вместе с любым изменением вида). Предпросмотр черновика не кэшируется; документ, где браузер отказал по временной причине, не кэшируется.
+- `/health`: `print_renderer` = `ok` | `degraded`, `print_fallback_last_hour`, `print_chromium`; код ответа от печати не зависит. Проба одного кадра Chromium - при старте, в фоне, под тем же замком; `scripts/print_renderer_probe.sh IMAGE` - то же в собранном образе.
+- Выключатели (переменные окружения, читаются при каждом вызове, пересборка не нужна; значение по умолчанию = новое поведение): `PRINT_PDF_CACHE=0` - без кэша; `PRINT_ONE_BROWSER=0` - без замка; `PRINT_KATEX_BATCH` - формул на один запуск Chromium (по умолчанию 8); `PRINT_KATEX_SCALE` - масштаб растра (по умолчанию 3; размер на странице не меняется); `PRINT_STARTUP_PROBE=0` - без пробы при старте.
+- Замеры и образцы: `scripts/print_bench.py` (`render`, `load N`, `cgroup`) - запускать в собранном образе под пользователем сервиса.
+
 ## Тесты
 
 ```bash

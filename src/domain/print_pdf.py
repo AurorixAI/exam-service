@@ -37,6 +37,7 @@ from reportlab.pdfgen import canvas
 from reportlab.platypus import Flowable, Image, Paragraph, Table, TableStyle
 from reportlab.lib.utils import ImageReader
 
+from . import print_runtime
 from .print_package import (
     DEFAULT_OPEN_ANSWER_LINES,
     DEFAULT_OPEN_WORK_LINES,
@@ -441,12 +442,31 @@ def _mathtext_compatibility_fallback(source: str) -> str:
 
 
 _CASES_BLOCK = re.compile(r"^\s*\\begin\{cases\}(.*?)\\end\{cases\}\s*$", re.DOTALL)
-_KATEX_RASTER_DPI = 288
-# Starting Chromium dominates preview latency.  These rows remain safely
-# below the screenshot-memory ceiling while reducing a 20-question preview
-# from many browser launches to only a few.
-_KATEX_BATCH_SIZE = 32
+# Starting Chromium dominates preview latency, the screenshot of a batch dominates memory: width 1600 x (112 x rows) x scale^2 x 4 bytes.
+# Rows per start and the scale are read from the environment (READY-1 E4/E7: PRINT_KATEX_BATCH, PRINT_KATEX_SCALE; the defaults are
+# the measured ones, see print_runtime).  The raster DPI follows the scale (96 CSS px per inch x scale): the size on the page does not change.
 _KATEX_BATCH_ROW_HEIGHT = 112
+# A headless screenshot of a local file needs none of these: no extensions, no network/sync/update helpers, no crash reporter (a crashpad handler
+# is one more process to leave behind and one more block of memory).  Measured on the bench: ~25 % less memory at the same picture (E4).
+_CHROMIUM_LEAN_FLAGS = (
+    "--disable-extensions",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-sync",
+    "--disable-default-apps",
+    "--no-first-run",
+    "--disable-breakpad",
+    "--disable-crash-reporter",
+    "--mute-audio",
+)
+
+
+def _katex_batch_size() -> int:
+    return print_runtime.katex_batch_size()
+
+
+def _katex_raster_dpi() -> int:
+    return 96 * print_runtime.katex_scale()
 # 2 000 formulas ~ 10-60 MB of PNG: the formulas of many exams in a row, not all the formulas the worker ever printed (EX-48)
 _MATH_ARTIFACT_CACHE = _BoundedCache(2000)
 
@@ -460,6 +480,29 @@ _KATEX_BROKEN = _BoundedCache(2000)
 KATEX_DOCUMENT_BUDGET_S = 60.0
 _katex_deadline: ContextVar[float | None] = ContextVar("katex_deadline", default=None)
 _FAILED_MARKER = re.compile(r"<!--failed:([0-9,]*)-->")
+
+
+class _DocumentState:
+    """What happened to the browser while ONE document was drawn: a passing failure sends formulas to the fallback renderer and keeps
+    the document out of the PDF cache (E5), is logged once as an ERROR with the exit code and the start of stderr (E6a)."""
+
+    def __init__(self) -> None:
+        self.temporary_failures = 0
+        self.first_detail = ""
+
+    def note(self, detail: str) -> None:
+        self.temporary_failures += 1
+        if not self.first_detail:
+            self.first_detail = detail
+
+
+_document_state: ContextVar[_DocumentState | None] = ContextVar("document_state", default=None)
+
+
+def _note_temporary_failure(detail: str) -> None:
+    state = _document_state.get()
+    if state is not None:
+        state.note(detail)
 
 
 def _katex_time_left(cap: float) -> float:
@@ -500,7 +543,11 @@ _CHILD_ENV_KEYS = (
 
 
 def _child_process_env() -> dict[str, str]:
-    return {key: os.environ[key] for key in _CHILD_ENV_KEYS if key in os.environ}
+    """The environment of node/Chromium: the keys of ``_CHILD_ENV_KEYS`` only; ``HOME`` and ``XDG_*`` are the container's one writable print home (E1)
+    - Chromium 156 without a writable HOME exits with code 133 and every formula goes to the fallback renderer."""
+    env = {key: os.environ[key] for key in _CHILD_ENV_KEYS if key in os.environ}
+    env.update(print_runtime.home_environment())
+    return env
 
 
 def _katex_installed() -> bool:
@@ -540,13 +587,15 @@ def _render_katex_artifacts(
         with tempfile.TemporaryDirectory(prefix="algo-katex-") as temp_dir:
             temporary = Path(temp_dir)
             environment = {**_child_process_env(), "KATEX_CSS_PATH": str(stylesheet)}
-            for batch_index in range(0, len(unique_requests), _KATEX_BATCH_SIZE):
-                batch = unique_requests[batch_index:batch_index + _KATEX_BATCH_SIZE]
+            batch_size = _katex_batch_size()
+            for batch_index in range(0, len(unique_requests), batch_size):
+                batch = unique_requests[batch_index:batch_index + batch_size]
                 # EX-15: a batch that fails (node, Chromium, a timeout) costs only its own formulas - the batches already rendered are kept
                 # and the next one is tried; the document's time budget ends the whole thing, whatever fails.
                 node_budget = _katex_time_left(8)
                 if node_budget <= 0.5:
                     log.warning("KaTeX budget of the document is spent: %d formulas go to the fallback renderer", len(unique_requests) - batch_index)
+                    _note_temporary_failure("the document's browser budget is spent")
                     break
                 try:
                     _render_katex_batch(
@@ -555,19 +604,22 @@ def _render_katex_artifacts(
                 except subprocess.TimeoutExpired as exc:
                     # a hung node/Chromium: the next batch would hang the same way - the rest of the document uses the fallback
                     log.warning("KaTeX batch timed out (%s): the rest of this document uses the fallback renderer", exc.cmd[0] if exc.cmd else "?")
+                    _note_temporary_failure(print_runtime.describe_failure(exc))
                     if _katex_deadline.get() is not None:
                         _katex_deadline.set(time.monotonic())
                     break
                 except Exception as exc:
                     log.warning("KaTeX batch of %d formulas failed (%s): its formulas use the fallback renderer", len(batch), type(exc).__name__)
-    except Exception:
+                    _note_temporary_failure(print_runtime.describe_failure(exc))
+    except Exception as exc:
         log.exception("KaTeX renderer unavailable: formulas use the fallback renderer")
+        _note_temporary_failure(print_runtime.describe_failure(exc))
     return rendered
 
 
 def _render_katex_batch(batch, batch_index, node, chromium, script, temporary, environment, node_budget, rendered) -> None:
     """One batch: node writes the page, Chromium screenshots it, the rows are cropped into ``rendered`` (formulas KaTeX refused are skipped)."""
-    html = subprocess.run(
+    html = print_runtime.run_child(
         [node, str(script)],
         input=json.dumps({
             "formulas": [
@@ -581,7 +633,6 @@ def _render_katex_batch(batch, batch_index, node, chromium, script, temporary, e
             "rowHeight": _KATEX_BATCH_ROW_HEIGHT,
         }),
         text=True,
-        capture_output=True,
         check=True,
         timeout=node_budget,
         env=environment,
@@ -603,7 +654,7 @@ def _render_katex_batch(batch, batch_index, node, chromium, script, temporary, e
     browser_profile = temporary / f"chromium-profile-{batch_index}"
     browser_profile.mkdir()
     html_path.write_text(html, encoding="utf-8")
-    subprocess.run(
+    print_runtime.run_child(
         [
             chromium,
             "--headless=new",
@@ -612,21 +663,24 @@ def _render_katex_batch(batch, batch_index, node, chromium, script, temporary, e
             "--disable-gpu",
             "--disable-dev-shm-usage",
             "--allow-file-access-from-files",
+            *_CHROMIUM_LEAN_FLAGS,
             "--hide-scrollbars",
-            "--force-device-scale-factor=3",
+            f"--force-device-scale-factor={print_runtime.katex_scale()}",
             "--default-background-color=00000000",
             f"--window-size=1600,{_KATEX_BATCH_ROW_HEIGHT * len(batch)}",
             f"--screenshot={png_path}",
             html_path.as_uri(),
         ],
-        capture_output=True,
         check=True,
         timeout=chromium_budget,
         env=_child_process_env(),
     )
     from PIL import Image as PillowImage
 
-    screenshot = PillowImage.open(png_path).convert("RGBA")
+    dpi = _katex_raster_dpi()
+    screenshot = PillowImage.open(png_path)
+    if screenshot.mode != "RGBA":
+        screenshot = screenshot.convert("RGBA")   # an RGBA screenshot is NOT copied: the copy doubled the peak (E4); rows are cut one at a time
     for row_index, request in enumerate(batch):
         if row_index in refused:
             continue
@@ -642,15 +696,18 @@ def _render_katex_batch(batch, batch_index, node, chromium, script, temporary, e
         if width_px and height_px:
             rendered[request] = _MathArtifact(
                 png=png,
-                width=width_px * 72 / _KATEX_RASTER_DPI,
-                height=height_px * 72 / _KATEX_RASTER_DPI,
+                width=width_px * 72 / dpi,
+                height=height_px * 72 / dpi,
             )
 
 
 def _render_katex_artifact(latex: str, font_size: float, color: str) -> _MathArtifact | None:
     """Render one source formula through the KaTeX batcher."""
-    if latex in _KATEX_BROKEN or _katex_time_left(1.0) <= 0.5:
-        return None  # KaTeX refused this very formula before / the document's browser time is spent: the fallback renderer takes it at once
+    if latex in _KATEX_BROKEN:
+        return None  # KaTeX refused this very formula before: the fallback renderer takes it at once (a lasting reason - not a failure of the browser)
+    if _katex_time_left(1.0) <= 0.5:
+        _note_temporary_failure("the document's browser budget is spent")
+        return None  # the document's browser time is spent: the fallback renderer takes it at once
     return _render_katex_artifacts([(latex, font_size, color)]).get((latex, font_size, color))
 
 
@@ -680,6 +737,8 @@ def _render_math_artifact(latex: str, font_size: float, color: str) -> _MathArti
     # R3 B2: KaTeX gave nothing.  If it is a lasting reason (KaTeX refused this very formula, or KaTeX is not installed here) the fallback result is
     # remembered; if it is a passing one (the document's browser budget, a timeout, a failed batch) it is NOT - the next print asks KaTeX again.
     lasting = formula in _KATEX_BROKEN or not _katex_installed()
+    if not lasting:
+        _note_temporary_failure("KaTeX gave no picture for a formula")   # E5/E6: the fallback picture of this document is a passing one
 
     def remember(value) -> None:
         if lasting:
@@ -1993,33 +2052,113 @@ def _prewarm_variant_math(doc: _PdfDocument, variant: dict[str, Any], *, key: bo
         _MATH_ARTIFACT_CACHE[request] = artifact
 
 
-def _render(snapshot: dict[str, Any], variant_number: int, *, key: bool) -> bytes:
+@dataclass(frozen=True)
+class PrintResult:
+    """A rendered document.  ``cacheable``: the browser did not fail for a passing reason while it was drawn (E5); ``from_cache``: ``recheck`` found it."""
+
+    pdf: bytes
+    cacheable: bool
+    from_cache: bool = False
+
+
+def render_print_pdf(snapshot: dict[str, Any], variant_number: int, *, key: bool, recheck=None) -> PrintResult:
+    """One document under the container's one-browser lock (E3).
+
+    ``recheck`` - a callable asked right AFTER the lock is taken: a document another request finished while this one waited is returned as it is,
+    not drawn again.  The document's browser budget (60 s) starts only once the lock is held, so a wait never eats a document's time.
+    ``print_runtime.PrintBusy`` is raised when the lock stays taken for 25 s: the caller answers 503 + Retry-After.
+    """
     variants = {int(v.get("variant_number", 0)): v for v in snapshot.get("variants", [])}
     variant = variants.get(int(variant_number))
     if not variant:
         raise ValueError(f"В подготовленном комплекте нет варианта №{variant_number}")
     title = snapshot.get("exam", {}).get("title") or "Экзамен"
-    doc = _PdfDocument(title, key=key)
-    deadline_token = _katex_deadline.set(time.monotonic() + KATEX_DOCUMENT_BUDGET_S)   # EX-15: one budget of node/Chromium time per document
-    try:
-        _prewarm_variant_math(doc, variant, key=key)
-        _header(doc, snapshot, variant_number, key=key)
-        if key:
-            _draw_teacher_key(doc, variant)
-        else:
-            _draw_student_sections(doc, variant)
-        if not key:
-            _draw_answer_sheet(doc, variant)
-        return doc.finish()
-    finally:
-        _katex_deadline.reset(deadline_token)
+    with print_runtime.browser_lock():
+        if recheck is not None:
+            found = recheck()
+            if found is not None:
+                return PrintResult(found, cacheable=False, from_cache=True)
+        doc = _PdfDocument(title, key=key)
+        state = _DocumentState()
+        state_token = _document_state.set(state)
+        deadline_token = _katex_deadline.set(time.monotonic() + KATEX_DOCUMENT_BUDGET_S)   # EX-15: one budget of node/Chromium time per document - counted from here, after the lock
+        try:
+            _prewarm_variant_math(doc, variant, key=key)
+            _header(doc, snapshot, variant_number, key=key)
+            if key:
+                _draw_teacher_key(doc, variant)
+            else:
+                _draw_student_sections(doc, variant)
+            if not key:
+                _draw_answer_sheet(doc, variant)
+            pdf = doc.finish()
+        finally:
+            _katex_deadline.reset(deadline_token)
+            _document_state.reset(state_token)
+    if state.temporary_failures:
+        # E6a: one ERROR per document, not one line per formula
+        log.error(
+            "print renderer fell back for a passing reason (%d formulas or batches; first: %s) - exam %s variant %s %s",
+            state.temporary_failures, state.first_detail or "?", (snapshot.get("exam") or {}).get("id", "?"), variant_number,
+            "key" if key else "student",
+        )
+        print_runtime.note_fallback_event()
+    return PrintResult(pdf, cacheable=not state.temporary_failures)
 
 
 def render_student_exam_pdf(snapshot: dict[str, Any], variant_number: int) -> bytes:
     """Render a printable student paper without answers or answer-key hints."""
-    return _render(snapshot, variant_number, key=False)
+    return render_print_pdf(snapshot, variant_number, key=False).pdf
 
 
 def render_teacher_key_pdf(snapshot: dict[str, Any], variant_number: int) -> bytes:
     """Render a separate teacher-only key for one immutable paper variant."""
-    return _render(snapshot, variant_number, key=True)
+    return render_print_pdf(snapshot, variant_number, key=True).pdf
+
+
+def probe_print_renderer(*, wait_seconds: float = 60.0, record: bool = True) -> tuple[bool, str]:
+    """A REAL render of one formula through node + Chromium (E6c): the start-up probe of the service and ``scripts/print_renderer_probe.sh``.
+
+    Takes the same one-browser lock as a document (two workers start at once and must not start two Chromium into one ``HOME``).  A failure is one
+    ERROR in the log and, with ``record``, ``print_renderer: degraded`` in ``/health`` until a later probe succeeds.  A lock that stays taken is not
+    a failure of the renderer: the probe is skipped (and says so)."""
+    version = print_runtime.chromium_version()
+    log.info("print renderer: %s; node %s", version, shutil.which("node") or "missing")
+    if not _katex_installed():
+        detail = f"node/Chromium/KaTeX are not installed here ({version})"
+        log.error("print renderer probe failed: %s", detail)
+        if record:
+            print_runtime.write_probe_result(False, detail, version)
+        return False, detail
+    project_root = Path(__file__).resolve().parents[2]
+    script = project_root / "scripts" / "render_katex_html.cjs"
+    stylesheet = project_root / "node_modules" / "katex" / "dist" / "katex.min.css"
+    chromium = shutil.which("chromium") or shutil.which("chromium-browser")
+    node = shutil.which("node")
+    sample = (r"\frac{1}{2}+\sqrt{3}", 12.0, "#101B35")
+    started = time.monotonic()
+    try:
+        with print_runtime.browser_lock(wait_seconds):
+            with tempfile.TemporaryDirectory(prefix="algo-katex-probe-") as temp_dir:
+                rendered: dict = {}
+                _render_katex_batch(
+                    [sample], 0, node, chromium, script, Path(temp_dir),
+                    {**_child_process_env(), "KATEX_CSS_PATH": str(stylesheet)}, 8.0, rendered,
+                )
+        if sample not in rendered:
+            raise RuntimeError("Chromium made no picture of the sample formula")
+    except print_runtime.PrintBusy:
+        detail = "probe skipped: the print browser stayed busy"
+        log.warning("print renderer probe: %s", detail)
+        return True, detail
+    except Exception as exc:  # noqa: BLE001 - any failure of the probe is the answer
+        detail = print_runtime.describe_failure(exc)
+        log.error("print renderer probe FAILED (%s): %s", version, detail)
+        if record:
+            print_runtime.write_probe_result(False, detail, version)
+        return False, detail
+    detail = f"{version}; one formula in {time.monotonic() - started:.1f} s"
+    log.info("print renderer probe ok: %s", detail)
+    if record:
+        print_runtime.write_probe_result(True, detail, version)
+    return True, detail

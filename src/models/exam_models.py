@@ -14,6 +14,7 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -190,6 +191,30 @@ class ExamPrintPackage(Base):
     __table_args__ = (
         Index("idx_exam_print_packages_org_created", "org_id", "created_at"),
     )
+
+
+class ExamPrintPdf(Base):
+    """A finished PDF of one print document (READY-1 E5): ``snapshot_sha256`` + kind + variant + the version of the renderer.
+
+    The package is immutable, so the PDF of its snapshot is too - until the renderer changes (``RENDER_REV`` is in the key).  Written with
+    ``INSERT .. ON CONFLICT DO NOTHING`` (two equal requests leave one row), deleted with the package (and so with the exam), read only after
+    every access check of the route.  A document the browser failed on for a passing reason is never stored.
+    """
+
+    __tablename__ = "exam_print_pdfs"
+
+    snapshot_sha256 = Column(String(64), primary_key=True)
+    kind = Column(String(12), primary_key=True)          # "student" | "teacher-key"
+    variant_number = Column(Integer, primary_key=True)
+    render_rev = Column(String(32), primary_key=True)
+    package_id = Column(
+        String(36),
+        ForeignKey("exam_print_packages.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    pdf = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime, default=utc_now, server_default=func.now())
 
 
 class ExamDeletion(Base):

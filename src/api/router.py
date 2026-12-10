@@ -72,7 +72,9 @@ from src.domain.print_package import (
     snapshot_sha256,
     validate_print_layout,
 )
-from src.domain.print_pdf import render_student_exam_pdf, render_teacher_key_pdf
+from src.domain import print_cache
+from src.domain.print_pdf import render_print_pdf, render_student_exam_pdf, render_teacher_key_pdf
+from src.domain.print_runtime import PrintBusy
 
 log = logging.getLogger("exam_router")
 
@@ -4449,6 +4451,43 @@ def _require_snapshot_variant(snapshot: dict[str, Any], variant_number: int) -> 
         raise HTTPException(404, f"Вариант №{variant_number} в этом экзамене не найден")
 
 
+_PRINT_BUSY_DETAIL = "Сейчас формируются другие отчёты и печатные файлы. Подождите немного и повторите."
+
+
+def _print_busy_error() -> HTTPException:
+    """The container's one browser is taken and the 25 s of waiting are over (READY-1 E3): the same words as «the heavy slots are taken», retry in 5 s."""
+    return HTTPException(503, _PRINT_BUSY_DETAIL, headers={"Retry-After": "5"})
+
+
+def _print_pdf_bytes(db: Session, package, kind: str, variant_number: int, failure_detail: str, failure_log: str) -> bytes:
+    """The PDF of one document of a print package: from the cache, else drawn (and cached unless the browser failed for a passing reason).
+
+    Called only AFTER every access check of the route (E5).  The cache is read before the browser is asked for, and again by the renderer
+    right after it holds the browser (a request for the same file that was ahead of this one has finished meanwhile).  No transaction is open
+    while a document is drawn."""
+    snapshot, package_id, digest = package.snapshot, package.id, package.snapshot_sha256
+    cached = print_cache.read(db, digest, kind, variant_number)
+    _release_read_transaction(db)  # the rendering below (chromium) takes seconds: no «idle in transaction» meanwhile
+    if cached is not None:
+        return cached
+
+    def recheck() -> bytes | None:
+        found = print_cache.read(db, digest, kind, variant_number)
+        _release_read_transaction(db)
+        return found
+
+    try:
+        result = render_print_pdf(snapshot, variant_number, key=kind == "teacher-key", recheck=recheck)
+    except PrintBusy:
+        raise _print_busy_error() from None
+    except (KeyError, ValueError) as exc:
+        log.exception(failure_log, package_id)
+        raise HTTPException(500, failure_detail) from exc
+    if result.cacheable and not result.from_cache:
+        print_cache.write(db, package_id, digest, kind, variant_number, result.pdf)
+    return result.pdf
+
+
 def _pdf_download_response(content: bytes, filename: str) -> Response:
     return _pdf_response(content, filename, download=True)
 
@@ -4487,6 +4526,8 @@ def preview_print_pdf(
             if kind == "student"
             else render_teacher_key_pdf(snapshot, variant_number)
         )
+    except PrintBusy:
+        raise _print_busy_error() from None
     except (KeyError, ValueError) as exc:
         log.exception("Cannot render print preview for exam %s", exam_id)
         raise HTTPException(500, "Не удалось сформировать предпросмотр печатного бланка") from exc
@@ -4511,14 +4552,8 @@ def download_print_student_pdf(
     package = _get_print_package_or_404(db, exam.id)
     if package.status not in {"ready", "released", "completed"}:
         raise HTTPException(410, "Печатный комплект отменён и больше не доступен")
-    snapshot, package_id = package.snapshot, package.id
-    _require_snapshot_variant(snapshot, variant_number)
-    _release_read_transaction(db)  # the rendering below (chromium) takes seconds: no «idle in transaction» meanwhile
-    try:
-        pdf = render_student_exam_pdf(snapshot, variant_number)
-    except (KeyError, ValueError) as exc:
-        log.exception("Cannot render student print package %s", package_id)
-        raise HTTPException(500, "Не удалось сформировать печатный бланк") from exc
+    _require_snapshot_variant(package.snapshot, variant_number)
+    pdf = _print_pdf_bytes(db, package, "student", variant_number, "Не удалось сформировать печатный бланк", "Cannot render student print package %s")
     return _pdf_download_response(pdf, f"algo_exam_{exam_id}_variant_{variant_number}.pdf")
 
 
@@ -4536,14 +4571,8 @@ def download_print_teacher_key_pdf(
     package = _get_print_package_or_404(db, exam.id)
     if package.status not in {"ready", "released", "completed"}:
         raise HTTPException(410, "Печатный комплект отменён и больше не доступен")
-    snapshot, package_id = package.snapshot, package.id
-    _require_snapshot_variant(snapshot, variant_number)
-    _release_read_transaction(db)  # the rendering below (chromium) takes seconds: no «idle in transaction» meanwhile
-    try:
-        pdf = render_teacher_key_pdf(snapshot, variant_number)
-    except (KeyError, ValueError) as exc:
-        log.exception("Cannot render teacher print key %s", package_id)
-        raise HTTPException(500, "Не удалось сформировать ключ преподавателя") from exc
+    _require_snapshot_variant(package.snapshot, variant_number)
+    pdf = _print_pdf_bytes(db, package, "teacher-key", variant_number, "Не удалось сформировать ключ преподавателя", "Cannot render teacher print key %s")
     return _pdf_download_response(pdf, f"algo_exam_{exam_id}_teacher_key_variant_{variant_number}.pdf")
 
 

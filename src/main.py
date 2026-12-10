@@ -7,6 +7,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +26,7 @@ from src.core.config import get_settings
 from src.core.exceptions import ExamServiceError
 from src.core.http_pool import close_pools
 from src.core.middleware import RequestIDMiddleware, configure_logging
+from src.domain import print_runtime
 from src.core.origin_guard import OriginGuardMiddleware, check_origin_settings
 from src.api.router import CodedHTTPException, _check_and_auto_close_exam, _without_task_json, router
 from src.core.database import SessionLocal, transient_db_failure
@@ -72,6 +74,22 @@ def _apply_migrations_safely() -> None:
             raise RuntimeError(result.stderr or "Alembic завершился с ошибкой")
     finally:
         migration_engine.dispose()
+
+
+def _start_print_renderer_probe() -> None:
+    """READY-1 E1/E6: create the container's print home and draw ONE formula through Chromium in the BACKGROUND (the service is ready at once).
+
+    The probe takes the print lock like a document does, so the two workers' probes run one after the other.  A failure is an ERROR in the log and
+    ``print_renderer: degraded`` in /health; it never stops the service."""
+    from src.domain import print_pdf, print_runtime
+
+    try:
+        print_runtime.print_home()
+    except OSError:
+        log.exception("cannot create the print home: Chromium will not start")
+    if not print_runtime.startup_probe_enabled():
+        return
+    threading.Thread(target=print_pdf.probe_print_renderer, name="print-probe", daemon=True).start()
 
 
 # A «poisoned» exam (a print exam without its package, ...) fails on EVERY sweep.  Per exam: how many times in a row,
@@ -173,6 +191,7 @@ async def lifespan(app: FastAPI):
     except FileNotFoundError:
         log.warning("alembic not found — skipping migrations")
     close_expired_exams_task = asyncio.create_task(_close_expired_exams_loop())
+    _start_print_renderer_probe()
     try:
         yield
     finally:
@@ -302,12 +321,17 @@ def create_app() -> FastAPI:
             log.warning("Readiness check timed out after %ss", _PROBE_TIMEOUT_SECONDS)
             db_ok = redis_ok = False
 
+        try:
+            print_state = await asyncio.wait_for(loop.run_in_executor(_PROBE_EXECUTOR, print_runtime.renderer_health), _PROBE_TIMEOUT_SECONDS)
+        except Exception:  # noqa: BLE001 - /health always answers; a print state it cannot read is «degraded», never a failed check
+            print_state = {"print_renderer": "degraded", "print_fallback_last_hour": 0, "print_chromium": "unknown"}
         ready = db_ok and redis_ok
         payload = {
             "status": "ready" if ready else "not_ready",
             "version": settings.app_version,
             "database": "ok" if db_ok else "error",
             "redis": "ok" if redis_ok else "error",
+            **print_state,  # READY-1 contract 5: print_renderer ok|degraded and the fallbacks of the last hour - never change the status code
             "test_clock": business_clock.TEST_CLOCK_MODE,  # TIME-TESTS: true only on the end-to-end stand; the smoke check of stage / prod requires false
         }
         return JSONResponse(status_code=200 if ready else 503, content=payload)

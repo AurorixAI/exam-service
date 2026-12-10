@@ -1,5 +1,5 @@
 from src.models.shared import Base
-from src.models.exam_models import ExamDeletion, ExamLifecycleEvent, ExamPrintPackage, ExamReport, ExamSession, GeneratedExam
+from src.models.exam_models import ExamDeletion, ExamLifecycleEvent, ExamPrintPackage, ExamPrintPdf, ExamReport, ExamSession, GeneratedExam
 
 __all__ = [
     "Base",
@@ -7,6 +7,7 @@ __all__ = [
     "ExamDeletion",
     "ExamLifecycleEvent",
     "ExamPrintPackage",
+    "ExamPrintPdf",
     "ExamSession",
     "ExamReport",
 ]
