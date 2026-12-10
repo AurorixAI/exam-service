@@ -34,7 +34,7 @@ from src.core import business_clock
 log = logging.getLogger(__name__)
 
 # Version of what the renderer draws.  It is part of the key of a cached PDF: change it with any change of the layout, the fonts or the formulas.
-RENDER_REV = "r2-katex-large"
+RENDER_REV = "r3-katex-lead-task"
 
 DEFAULT_KATEX_BATCH = 5
 DEFAULT_KATEX_SCALE = 3

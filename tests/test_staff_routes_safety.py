@@ -468,7 +468,7 @@ def test_the_print_pdf_is_rendered_with_no_transaction_open(client, db, monkeypa
     db.commit()
     state = {}
 
-    def render(snapshot, variant_number, *, key, recheck=None):
+    def render(snapshot, variant_number, *, key, recheck=None, store=None):
         state["in_transaction"] = db.in_transaction()
         state["key"] = key
         return PrintResult(b"%PDF-stub", cacheable=False)

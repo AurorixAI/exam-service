@@ -4476,14 +4476,18 @@ def _print_pdf_bytes(db: Session, package, kind: str, variant_number: int, failu
         _release_read_transaction(db)
         return found
 
+    def store(pdf: bytes) -> None:
+        # still under the browser lock: the next request in the queue finds this file in ``recheck`` instead of drawing it again
+        print_cache.write(db, package_id, digest, kind, variant_number, pdf)
+
     try:
-        result = render_print_pdf(snapshot, variant_number, key=kind == "teacher-key", recheck=recheck)
+        result = render_print_pdf(snapshot, variant_number, key=kind == "teacher-key", recheck=recheck, store=store)
     except PrintBusy:
         raise _print_busy_error() from None
     except (KeyError, ValueError) as exc:
         log.exception(failure_log, package_id)
         raise HTTPException(500, failure_detail) from exc
-    if result.cacheable and not result.from_cache:
+    if result.cacheable and not result.from_cache and not result.stored:
         print_cache.write(db, package_id, digest, kind, variant_number, result.pdf)
     return result.pdf
 

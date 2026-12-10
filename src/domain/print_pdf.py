@@ -79,6 +79,11 @@ KEY_FORMULA_FONT_SIZE = 12.5
 # digit of a formula is 97-102 % of the digit of the text and of the fallback's at 10.6 and 12.5 pt (tests/test_r1e2_print_katex_size.py).
 KATEX_PRINT_SCALE = 1.38
 CHOICE_PROMPT_GAP = 5 * mm
+# A page with no task on it yet (the first page under the header, or the page right after a section heading) never stays empty because the next task is
+# tall: that LEAD task may shrink its figure down to this share of its height (and never below this absolute height, so the labels of the points stay
+# readable), and when even that is not enough it is torn BETWEEN its statement-with-figure and its answer part (see ``_draw_task``).
+FIGURE_MIN_SCALE = 0.6
+FIGURE_MIN_HEIGHT = 30 * mm
 SECTION_TASK_GAP = 7 * mm
 
 _FONT_REGISTERED = False
@@ -1402,6 +1407,7 @@ class _PdfDocument:
         self.y = TOP
         self.page = 1
         self.key = key
+        self.tasks_on_page = 0       # tasks (or the continuation of one) drawn on the current page: the lead-task rule of ``_draw_task``
 
     def _page_footer(self) -> None:
         regular, _ = _ensure_fonts()
@@ -1417,6 +1423,7 @@ class _PdfDocument:
         self.canvas.showPage()
         self.page += 1
         self.y = TOP
+        self.tasks_on_page = 0
 
     def ensure(self, height: float) -> None:
         if self.y - height < BOTTOM + CONTENT_FOOTER_CLEARANCE:
@@ -1787,21 +1794,22 @@ def _draw_section_heading(doc: _PdfDocument, section: dict[str, Any]) -> None:
     doc.y = divider_y - SECTION_TASK_GAP
 
 
-def _task_height(
+def _task_parts_height(
     doc: _PdfDocument,
     task: dict[str, Any],
     question: str,
     *,
     key: bool,
     show_heading: bool = True,
-) -> float:
-    """Estimate a task as a whole to avoid orphaning its workspace on a new page."""
+    figure_scale: float = 1.0,
+) -> tuple[float, float]:
+    """Height of a task's statement with its figure, and of its answer part (options or workspace), as drawn."""
     content_width = CONTENT_WIDTH - 14 * mm
-    height = 0.0
+    head = 0.0
     if show_heading:
         heading = task.get("skill_name") or f"Задание {task.get('ordinal', '')}"
-        height = _paragraph(heading, doc.styles["meta"]).wrap(content_width, PAGE_HEIGHT)[1]
-    height += _mixed_text_height(
+        head = _paragraph(heading, doc.styles["meta"]).wrap(content_width, PAGE_HEIGHT)[1]
+    head += _mixed_text_height(
         question,
         doc.styles["task"],
         width=content_width,
@@ -1810,8 +1818,8 @@ def _task_height(
     )
     figure = _task_figure(task)
     if figure is not None:
-        height += 3 * mm + figure.height + 3 * mm
-    height += CHOICE_PROMPT_GAP if task.get("response_kind") == "choice" else 3 * mm
+        head += 3 * mm + figure.height * figure_scale + 3 * mm
+    response = CHOICE_PROMPT_GAP if task.get("response_kind") == "choice" else 3 * mm
     response_kind = task.get("response_kind")
     if response_kind == "choice":
         table = _choice_table(
@@ -1822,47 +1830,41 @@ def _task_height(
             correct_answer_latex=task.get("correct_answer_latex", ""),
         )
         if table is not None:
-            height += table.wrap(content_width, PAGE_HEIGHT)[1] + 3 * mm
+            response += table.wrap(content_width, PAGE_HEIGHT)[1] + 3 * mm
     elif not key:
-        height += 6 * mm + DEFAULT_OPEN_WORK_LINES * GRID_CELL + 3 * mm
-    return height + 7 * mm
+        response += 6 * mm + DEFAULT_OPEN_WORK_LINES * GRID_CELL + 3 * mm
+    return head, response + 7 * mm
 
 
-def _draw_task(doc: _PdfDocument, task: dict[str, Any], *, key: bool, show_heading: bool = True) -> None:
-    question = _task_text(task)
+def _task_height(
+    doc: _PdfDocument,
+    task: dict[str, Any],
+    question: str,
+    *,
+    key: bool,
+    show_heading: bool = True,
+) -> float:
+    """Estimate a task as a whole to avoid orphaning its workspace on a new page."""
+    return sum(_task_parts_height(doc, task, question, key=key, show_heading=show_heading))
+
+
+def _lead_task_fit(figure: _FigureArtifact | None, head: float, response: float, room: float) -> tuple[float, bool]:
+    """How a task that does not fit the page it would lead is drawn there: (figure scale, torn between statement and answer part).
+
+    First the figure shrinks (to ``FIGURE_MIN_SCALE`` of its height, never below ``FIGURE_MIN_HEIGHT``); when the whole task still does not fit, the
+    figure is as large as the statement allows and the answer part goes to the next page."""
+    if figure is None or figure.height <= 0:
+        return 1.0, True
+    lowest = max(FIGURE_MIN_SCALE, min(1.0, FIGURE_MIN_HEIGHT / figure.height))
+    whole = 1.0 - (head + response - room) / figure.height
+    if whole >= lowest:
+        return whole, False
+    return max(lowest, min(1.0, 1.0 - (head - room) / figure.height)), True
+
+
+def _draw_task_response(doc: _PdfDocument, task: dict[str, Any], *, key: bool) -> None:
+    """The answer part of a task: the options of a choice task, the workspace of an open one."""
     response_kind = task.get("response_kind")
-    answer_label = "Ответ" if response_kind == "open" else "Выберите один ответ"
-    # Keep the heading, prompt and the teacher-selected workspace together.
-    # A continuation page without the question is too easy to misread on paper.
-    doc.ensure(_task_height(doc, task, question, key=key, show_heading=show_heading))
-    _draw_task_badge(doc, task.get("ordinal"))
-    if show_heading:
-        heading = task.get("skill_name") or f"Задание {task.get('ordinal', '')}"
-        doc.draw_flowable(_paragraph(heading, doc.styles["meta"]), CONTENT_WIDTH - 14 * mm, indent=13 * mm)
-    _draw_mixed_text(
-        doc,
-        question,
-        doc.styles["task"],
-        width=CONTENT_WIDTH - 14 * mm,
-        indent=13 * mm,
-        formula_size=TASK_FORMULA_FONT_SIZE,
-    )
-    figure = _task_figure(task)
-    if figure is not None:
-        doc.y -= 3 * mm
-        content_x = MARGIN_X + 13 * mm
-        content_width = CONTENT_WIDTH - 14 * mm
-        figure_x = content_x + (content_width - figure.width) / 2
-        doc.canvas.drawImage(
-            figure.reader,
-            figure_x,
-            doc.y - figure.height,
-            width=figure.width,
-            height=figure.height,
-            preserveAspectRatio=True,
-            mask="auto",
-        )
-        doc.y -= figure.height + 3 * mm
     if response_kind == "choice":
         doc.y -= CHOICE_PROMPT_GAP
         _draw_choice_options(
@@ -1887,6 +1889,71 @@ def _draw_task(doc: _PdfDocument, task: dict[str, Any], *, key: bool, show_headi
     doc.y -= 7 * mm
 
 
+def _draw_task(doc: _PdfDocument, task: dict[str, Any], *, key: bool, show_heading: bool = True) -> None:
+    """One task, kept whole.
+
+    A task that does not fit the rest of the page goes to the next one - EXCEPT when the page has no task yet (the first page under the header, or the
+    page right after a section heading): moving it would leave a page with a header only, so there the lead task is made to fit (``_lead_task_fit``):
+    its figure shrinks, and if that is not enough it is torn between the statement with its figure and its answer part, which goes to the next page
+    under the same number."""
+    question = _task_text(task)
+    response_kind = task.get("response_kind")
+    head, response = _task_parts_height(doc, task, question, key=key, show_heading=show_heading)
+    room = doc.y - (BOTTOM + CONTENT_FOOTER_CLEARANCE)
+    if head + response > room and doc.tasks_on_page:
+        # Keep the heading, prompt and the teacher-selected workspace together.
+        # A continuation page without the question is too easy to misread on paper.
+        doc.next_page()
+        room = doc.y - (BOTTOM + CONTENT_FOOTER_CLEARANCE)
+    figure = _task_figure(task)
+    figure_scale, torn = 1.0, False
+    if head + response > room:
+        figure_scale, torn = _lead_task_fit(figure, head, response, room)
+    doc.tasks_on_page += 1
+    _draw_task_badge(doc, task.get("ordinal"))
+    if show_heading:
+        heading = task.get("skill_name") or f"Задание {task.get('ordinal', '')}"
+        doc.draw_flowable(_paragraph(heading, doc.styles["meta"]), CONTENT_WIDTH - 14 * mm, indent=13 * mm)
+    _draw_mixed_text(
+        doc,
+        question,
+        doc.styles["task"],
+        width=CONTENT_WIDTH - 14 * mm,
+        indent=13 * mm,
+        formula_size=TASK_FORMULA_FONT_SIZE,
+    )
+    if figure is not None:
+        doc.y -= 3 * mm
+        content_x = MARGIN_X + 13 * mm
+        content_width = CONTENT_WIDTH - 14 * mm
+        width, height = figure.width * figure_scale, figure.height * figure_scale
+        figure_x = content_x + (content_width - width) / 2
+        doc.canvas.drawImage(
+            figure.reader,
+            figure_x,
+            doc.y - height,
+            width=width,
+            height=height,
+            preserveAspectRatio=True,
+            mask="auto",
+        )
+        doc.y -= height + 3 * mm
+    if torn and (response_kind == "choice" or not key):
+        doc.next_page()
+        doc.tasks_on_page = 1
+        _draw_task_badge(doc, task.get("ordinal"))
+        regular, _ = _ensure_fonts()
+        doc.canvas.setFillColor(MUTED)
+        doc.canvas.setFont(regular, 8.2)
+        doc.canvas.drawString(
+            MARGIN_X + 13 * mm,
+            doc.y - TASK_BADGE_RADIUS - 1 * mm,
+            "Продолжение задания — варианты ответов" if response_kind == "choice" else "Продолжение задания — решение",
+        )
+        doc.y -= 2 * TASK_BADGE_RADIUS + 3 * mm
+    _draw_task_response(doc, task, key=key)
+
+
 def _draw_student_sections(doc: _PdfDocument, variant: dict[str, Any]) -> None:
     """Render grouped draft sections without changing online task delivery."""
     for section in _variant_sections(variant):
@@ -1896,10 +1963,13 @@ def _draw_student_sections(doc: _PdfDocument, variant: dict[str, Any]) -> None:
         title = _section_title(section)
         if title:
             first_question = _task_text(tasks[0])
-            doc.ensure(
-                _section_height(doc, section)
-                + _task_height(doc, tasks[0], first_question, key=False, show_heading=False)
-            )
+            if doc.tasks_on_page:
+                # the heading never stays the last line of a page: it goes with its first task.  On a page with no task yet the first task is
+                # made to fit instead (``_draw_task``) - moving it would leave a page with the header or this heading alone.
+                doc.ensure(
+                    _section_height(doc, section)
+                    + _task_height(doc, tasks[0], first_question, key=False, show_heading=False)
+                )
             _draw_section_heading(doc, section)
         for task_index, task in enumerate(tasks):
             # A section has one visual heading only.  Tasks may continue on a
@@ -2119,13 +2189,16 @@ class PrintResult:
     pdf: bytes
     cacheable: bool
     from_cache: bool = False
+    stored: bool = False     # ``store`` took the document while the browser was still held
 
 
-def render_print_pdf(snapshot: dict[str, Any], variant_number: int, *, key: bool, recheck=None) -> PrintResult:
+def render_print_pdf(snapshot: dict[str, Any], variant_number: int, *, key: bool, recheck=None, store=None) -> PrintResult:
     """One document under the container's one-browser lock (E3).
 
     ``recheck`` - a callable asked right AFTER the lock is taken: a document another request finished while this one waited is returned as it is,
     not drawn again.  The document's browser budget (60 s) starts only once the lock is held, so a wait never eats a document's time.
+    ``store`` - a callable taking the finished PDF: it is called STILL UNDER the lock (and only for a document the browser did not fail on), so a request
+    that waited for the lock finds the file in ``recheck`` - writing after the lock was released let it draw the same file a second time.
     ``print_runtime.PrintBusy`` is raised when the lock stays taken for 25 s: the caller answers 503 + Retry-After.
     """
     variants = {int(v.get("variant_number", 0)): v for v in snapshot.get("variants", [])}
@@ -2133,6 +2206,7 @@ def render_print_pdf(snapshot: dict[str, Any], variant_number: int, *, key: bool
     if not variant:
         raise ValueError(f"В подготовленном комплекте нет варианта №{variant_number}")
     title = snapshot.get("exam", {}).get("title") or "Экзамен"
+    stored = False
     with print_runtime.browser_lock():
         if recheck is not None:
             found = recheck()
@@ -2152,6 +2226,9 @@ def render_print_pdf(snapshot: dict[str, Any], variant_number: int, *, key: bool
             if not key:
                 _draw_answer_sheet(doc, variant)
             pdf = doc.finish()
+            if store is not None and not state.temporary_failures:
+                store(pdf)
+                stored = True
         finally:
             _katex_deadline.reset(deadline_token)
             _document_state.reset(state_token)
@@ -2163,7 +2240,7 @@ def render_print_pdf(snapshot: dict[str, Any], variant_number: int, *, key: bool
             "key" if key else "student",
         )
         print_runtime.note_fallback_event()
-    return PrintResult(pdf, cacheable=not state.temporary_failures)
+    return PrintResult(pdf, cacheable=not state.temporary_failures, stored=stored)
 
 
 def render_student_exam_pdf(snapshot: dict[str, Any], variant_number: int) -> bytes:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -130,12 +131,18 @@ def test_a_failed_child_is_reported_with_its_exit_code_and_its_group_is_gone(tmp
 
 @pytest.mark.skipif(not __import__("shutil").which("nice"), reason="needs nice(1)")
 def test_children_run_with_a_low_priority_as_a_command_prefix():
-    out = print_runtime.run_child(["sh", "-c", "ps -o ni= -p $$"], timeout=10, env={"PATH": os.environ["PATH"]}, text=True)
-    assert out.stdout.strip() == str(print_runtime.CHILD_NICE) == "10"
+    """``nice -n 10`` ADDS 10 to the priority of the parent (the cap differs: 19 in Linux, 20 on macOS): the child is compared with what the
+    ``nice`` prefix itself gives to a command started by this very process, and with the parent's own value."""
+    probe = ["sh", "-c", "ps -o ni= -p $$"]
+    reference = subprocess.run([shutil.which("nice"), "-n", str(print_runtime.CHILD_NICE), *probe], capture_output=True, text=True, timeout=10)
+    out = print_runtime.run_child(probe, timeout=10, env={"PATH": os.environ["PATH"]}, text=True)
+    assert print_runtime.CHILD_NICE == 10
+    assert int(out.stdout.strip()) == int(reference.stdout.strip())
+    assert int(out.stdout.strip()) >= os.nice(0)         # never a higher priority than the parent's
 
 
 def test_a_hung_chromium_stops_the_batch_and_nothing_is_left(tmp_path, monkeypatch, home):
-    """The real thing with stand-ins: «chromium» is a script that starts a sleeper and sleeps; the document's budget is 2 s."""
+    """The real thing with stand-ins: «chromium» is a script that starts a sleeper and sleeps; the document's budget is 6 s."""
     pidfile = tmp_path / "sleeper.pid"
     node = tmp_path / "node"
     node.write_text("#!/bin/sh\ncat >/dev/null\necho '<!doctype html><!--failed:--><body></body>'\n")
@@ -145,13 +152,16 @@ def test_a_hung_chromium_stops_the_batch_and_nothing_is_left(tmp_path, monkeypat
         script.chmod(0o755)
     monkeypatch.setattr(print_pdf.shutil, "which", lambda name: {"node": str(node), "chromium": str(chromium)}.get(name))
     monkeypatch.setattr(print_pdf.Path, "is_file", lambda self: True)
-    token = print_pdf._katex_deadline.set(time.monotonic() + 2.0)
+    # the first start of a script just written can take seconds on macOS (the system scans it): the node stand-in is started once outside the budget,
+    # and the budget is long enough for the first start of the Chromium stand-in
+    subprocess.run([str(node)], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    token = print_pdf._katex_deadline.set(time.monotonic() + 6.0)
     try:
         started = time.monotonic()
         done = print_pdf._render_katex_artifacts([("x^2", 12.0, "#000000"), ("y^2", 12.0, "#000000")])
     finally:
         print_pdf._katex_deadline.reset(token)
-    assert done == {} and time.monotonic() - started < 10
+    assert done == {} and time.monotonic() - started < 20
     assert _wait_dead(int(pidfile.read_text())), "Chromium's helper outlived the document"
 
 
@@ -279,9 +289,9 @@ def spy(monkeypatch):
     real = router_module.render_print_pdf
     calls = []
 
-    def counting(snapshot, variant_number, *, key, recheck=None):
+    def counting(snapshot, variant_number, *, key, recheck=None, store=None):
         calls.append((variant_number, "teacher-key" if key else "student"))
-        return real(snapshot, variant_number, key=key, recheck=recheck)
+        return real(snapshot, variant_number, key=key, recheck=recheck, store=store)
 
     monkeypatch.setattr(router_module, "render_print_pdf", counting)
     return calls
@@ -338,17 +348,15 @@ def test_two_equal_requests_draw_once_and_leave_one_row(tmp_path, home, monkeypa
     snapshot = _print_snapshot()
     digest = snapshot_sha256(snapshot)
     drawn = []
+    real_prewarm = print_pdf._prewarm_variant_math
 
-    def slow(snap, variant_number, *, key, recheck=None):
-        with print_runtime.browser_lock(10):
-            found = recheck() if recheck else None
-            if found is not None:
-                return print_pdf.PrintResult(found, cacheable=False, from_cache=True)
-            drawn.append(threading.current_thread().name)
-            time.sleep(0.6)
-            return print_pdf.PrintResult(b"%PDF-race", cacheable=True)
+    def slow(doc, variant, *, key):
+        """The real renderer, with the start of a document slowed down so that the two requests overlap (the lock and the cache write are the real ones)."""
+        drawn.append(threading.current_thread().name)
+        time.sleep(0.6)
+        return real_prewarm(doc, variant, key=key)
 
-    monkeypatch.setattr(router_module, "render_print_pdf", slow)
+    monkeypatch.setattr(print_pdf, "_prewarm_variant_math", slow)
     results, errors = [], []
 
     def request():
@@ -366,8 +374,8 @@ def test_two_equal_requests_draw_once_and_leave_one_row(tmp_path, home, monkeypa
         thread.start()
     for thread in threads:
         thread.join(timeout=20)
-    assert not errors and results == [b"%PDF-race", b"%PDF-race"]
-    assert len(drawn) == 1                                                  # ONE drawing for two equal requests
+    assert not errors and len(results) == 2 and results[0] == results[1] and results[0].startswith(b"%PDF")
+    assert len(drawn) == 1                                                  # ONE drawing for two equal requests: the first writes its file BEFORE it lets the browser go
     with factory() as session:
         assert session.query(ExamPrintPdf).count() == 1
 
