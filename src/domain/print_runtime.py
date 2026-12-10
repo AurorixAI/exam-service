@@ -34,9 +34,9 @@ from src.core import business_clock
 log = logging.getLogger(__name__)
 
 # Version of what the renderer draws.  It is part of the key of a cached PDF: change it with any change of the layout, the fonts or the formulas.
-RENDER_REV = "r1-katex"
+RENDER_REV = "r2-katex-large"
 
-DEFAULT_KATEX_BATCH = 8
+DEFAULT_KATEX_BATCH = 5
 DEFAULT_KATEX_SCALE = 3
 LOCK_WAIT_SECONDS = 25.0     # how long a document waits for the browser before the person is told «busy» (503, Retry-After 5)
 LOCK_POLL_SECONDS = 0.1

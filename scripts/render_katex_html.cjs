@@ -11,6 +11,7 @@ if (!cssPath) {
 
 const formulas = Array.isArray(input.formulas) ? input.formulas : [input];
 const rowHeight = Number(input.rowHeight) || 144;
+const minRows = Number(input.minRows) || 0;
 // One formula that KaTeX refuses must not take the whole batch with it (EX-15): its row stays empty (the rows below keep their
 // place on the page), its index is named in the <!--failed:..--> marker and the caller sends only that formula to its fallback.
 // ``throwOnError`` stays true on purpose: false would print the red TeX source into the exam paper.
@@ -29,7 +30,7 @@ const rows = formulas.map((item, index) => {
     failed.push(index);
   }
   return `<div class="formula-row" data-index="${index}" style="color: ${item.color}; font-size: ${item.fontSize}px">${formula}</div>`;
-}).join("");
+}).join("") + `<div class="formula-row"></div>`.repeat(Math.max(0, minRows - formulas.length));
 
 process.stdout.write(`<!doctype html>
 <html>

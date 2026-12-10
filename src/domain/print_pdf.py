@@ -74,7 +74,10 @@ KEY_FORMULA_FONT_SIZE = 12.5
 # changing the source LaTeX or its visual language.
 # The paper is commonly viewed at less than 100% in the browser preview, so
 # both prose and KaTeX receive a small, consistent print-size increase.
-KATEX_PRINT_SCALE = 1.22
+# R1-A E9: the owner asked for KaTeX formulae as large as the fallback renderer draws them.  One CSS px is 0.75 pt, so 4/3 puts the em of KaTeX at
+# the font size in pt; KaTeX digits (0.644 em) are lower than DejaVu's (0.729 em) and than the fallback's, so the factor is 1.035 above that: the
+# digit of a formula is 97-102 % of the digit of the text and of the fallback's at 10.6 and 12.5 pt (tests/test_r1e2_print_katex_size.py).
+KATEX_PRINT_SCALE = 1.38
 CHOICE_PROMPT_GAP = 5 * mm
 SECTION_TASK_GAP = 7 * mm
 
@@ -430,6 +433,35 @@ def _formula_for_math_renderer(value: str | None) -> str:
     return source.strip()
 
 
+_DISPLAY_STYLE = "\\displaystyle "
+
+
+def _display_style(formula: str) -> str:
+    """A formula that stands alone (an answer option, a formula line) is set in display style - its fractions are as large as the digits beside them.
+
+    The LaTeX is not rewritten, only its style is chosen: ``\\displaystyle`` before the formula, ``dcases`` (the display form of the same environment,
+    KaTeX knows it) for a system.  The fallback renderer never sees either (``_plain_style``)."""
+    if not formula or formula.startswith(_DISPLAY_STYLE) or formula.startswith("\\begin{dcases}"):
+        return formula
+    if _CASES_BLOCK.match(formula):
+        return formula.replace("{cases}", "{dcases}")
+    return _DISPLAY_STYLE + formula
+
+
+def _plain_style(formula: str) -> str:
+    return formula.removeprefix(_DISPLAY_STYLE).replace("{dcases}", "{cases}")
+
+
+def _math_parts(value: str) -> list[tuple[str, str, bool]]:
+    """``_split_print_parts`` with a flag per piece: a formula alone in the value, or one the author wrote as ``$$..$$``, is a display formula."""
+    parts = _split_print_parts(value)
+    alone = len(parts) == 1
+    return [
+        (kind, part, kind == "math" and (alone or part.lstrip().startswith("$$")))
+        for kind, part in parts
+    ]
+
+
 def _mathtext_compatibility_fallback(source: str) -> str:
     """Retry only the three relation aliases missing in MathText.
 
@@ -445,7 +477,10 @@ _CASES_BLOCK = re.compile(r"^\s*\\begin\{cases\}(.*?)\\end\{cases\}\s*$", re.DOT
 # Starting Chromium dominates preview latency, the screenshot of a batch dominates memory: width 1600 x (112 x rows) x scale^2 x 4 bytes.
 # Rows per start and the scale are read from the environment (READY-1 E4/E7: PRINT_KATEX_BATCH, PRINT_KATEX_SCALE; the defaults are
 # the measured ones, see print_runtime).  The raster DPI follows the scale (96 CSS px per inch x scale): the size on the page does not change.
-_KATEX_BATCH_ROW_HEIGHT = 112
+_KATEX_BATCH_ROW_HEIGHT = 128
+# A batch is always drawn as at least this many rows: headless Chromium takes a window of one 112 px row for a smaller one and screenshots an EMPTY
+# picture (found in E9: the last formula of a document, a batch of one, came out blank).  The empty rows are cut off and thrown away.
+_KATEX_MIN_ROWS = 2
 # A headless screenshot of a local file needs none of these: no extensions, no network/sync/update helpers, no crash reporter (a crashpad handler
 # is one more process to leave behind and one more block of memory).  Measured on the bench: ~25 % less memory at the same picture (E4).
 _CHROMIUM_LEAN_FLAGS = (
@@ -509,6 +544,25 @@ def _katex_time_left(cap: float) -> float:
     """Seconds a node/Chromium call may take: its own limit, cut by what is left of the document's budget (<= 0: none)."""
     deadline = _katex_deadline.get()
     return cap if deadline is None else min(cap, deadline - time.monotonic())
+
+
+# KaTeX draws thin strokes: through the transparent screenshot their edge pixels come out half-transparent and the formula looks light grey beside the
+# body text (E9).  The coverage of every pixel is lifted by a curve (alpha ** 0.6): the strokes keep their shape, the formula gets the colour of the text.
+_KATEX_INK_GAMMA = 0.6
+
+
+def _deepen_katex_ink(png: bytes) -> bytes:
+    try:
+        from PIL import Image as PillowImage
+
+        image = PillowImage.open(BytesIO(png)).convert("RGBA")
+        lut = [round(255 * (value / 255) ** _KATEX_INK_GAMMA) for value in range(256)]
+        red, green, blue, alpha = image.split()
+        buffer = BytesIO()
+        PillowImage.merge("RGBA", (red, green, blue, alpha.point(lut))).save(buffer, format="PNG")
+        return buffer.getvalue()
+    except Exception:
+        return png
 
 
 def _crop_transparent_math_png(png: bytes) -> bytes:
@@ -631,6 +685,7 @@ def _render_katex_batch(batch, batch_index, node, chromium, script, temporary, e
                 for latex, font_size, color in batch
             ],
             "rowHeight": _KATEX_BATCH_ROW_HEIGHT,
+            "minRows": _KATEX_MIN_ROWS,
         }),
         text=True,
         check=True,
@@ -649,6 +704,7 @@ def _render_katex_batch(batch, batch_index, node, chromium, script, temporary, e
     chromium_budget = _katex_time_left(20)
     if chromium_budget <= 0.5:
         raise subprocess.TimeoutExpired([chromium], 0)
+    rows_drawn = max(len(batch), _KATEX_MIN_ROWS)   # the rows the page has (the node script adds empty ones up to the minimum)
     html_path = temporary / f"formula-{batch_index}.html"
     png_path = temporary / f"formula-{batch_index}.png"
     browser_profile = temporary / f"chromium-profile-{batch_index}"
@@ -667,7 +723,7 @@ def _render_katex_batch(batch, batch_index, node, chromium, script, temporary, e
             "--hide-scrollbars",
             f"--force-device-scale-factor={print_runtime.katex_scale()}",
             "--default-background-color=00000000",
-            f"--window-size=1600,{_KATEX_BATCH_ROW_HEIGHT * len(batch)}",
+            f"--window-size=1600,{_KATEX_BATCH_ROW_HEIGHT * rows_drawn}",
             f"--screenshot={png_path}",
             html_path.as_uri(),
         ],
@@ -684,13 +740,13 @@ def _render_katex_batch(batch, batch_index, node, chromium, script, temporary, e
     for row_index, request in enumerate(batch):
         if row_index in refused:
             continue
-        top = round(screenshot.height * row_index / len(batch))
-        bottom = round(screenshot.height * (row_index + 1) / len(batch))
+        top = round(screenshot.height * row_index / rows_drawn)
+        bottom = round(screenshot.height * (row_index + 1) / rows_drawn)
         row = screenshot.crop((0, top, screenshot.width, bottom))
         row_buffer = BytesIO()
         row.save(row_buffer, format="PNG")
         png = _crop_transparent_math_png(
-            _make_math_background_transparent(row_buffer.getvalue(), request[2])
+            _deepen_katex_ink(_make_math_background_transparent(row_buffer.getvalue(), request[2]))
         )
         width_px, height_px = ImageReader(BytesIO(png)).getSize()
         if width_px and height_px:
@@ -711,7 +767,7 @@ def _render_katex_artifact(latex: str, font_size: float, color: str) -> _MathArt
     return _render_katex_artifacts([(latex, font_size, color)]).get((latex, font_size, color))
 
 
-def _render_math_artifact(latex: str, font_size: float, color: str) -> _MathArtifact | None:
+def _render_math_artifact(latex: str, font_size: float, color: str, *, display: bool = False) -> _MathArtifact | None:
     """Render a verified formula to a transparent, print-resolution image.
 
     Rendering is intentionally best-effort.  A malformed historical formula
@@ -725,6 +781,8 @@ def _render_math_artifact(latex: str, font_size: float, color: str) -> _MathArti
     formula = _formula_for_math_renderer(source)
     if not formula:
         return None
+    if display:
+        formula = _display_style(formula)
     cache_key = (formula, float(font_size), color)
     cached = _MATH_ARTIFACT_CACHE.get(cache_key, _MISSING)
     if cached is not _MISSING:
@@ -737,6 +795,7 @@ def _render_math_artifact(latex: str, font_size: float, color: str) -> _MathArti
     # R3 B2: KaTeX gave nothing.  If it is a lasting reason (KaTeX refused this very formula, or KaTeX is not installed here) the fallback result is
     # remembered; if it is a passing one (the document's browser budget, a timeout, a failed batch) it is NOT - the next print asks KaTeX again.
     lasting = formula in _KATEX_BROKEN or not _katex_installed()
+    formula = _plain_style(formula)   # MathText has no \displaystyle: the fallback draws the formula as it always did
     if not lasting:
         _note_temporary_failure("KaTeX gave no picture for a formula")   # E5/E6: the fallback picture of this document is a passing one
 
@@ -1148,9 +1207,9 @@ def _mixed_inline_rows(
         if tail and tail[-1] not in "=+-*/([{<":
             pending_space = True
 
-    for kind, part in _split_print_parts(value):
+    for kind, part, display in _math_parts(value):
         if kind == "math":
-            artifact = _render_math_artifact(part, formula_size, formula_color)
+            artifact = _render_math_artifact(part, formula_size, formula_color, display=display)
             if artifact:
                 artifact_width, artifact_height = _math_draw_size(artifact, width)
                 require_gap_before_math()
@@ -1528,6 +1587,7 @@ def _choice_table(
                 formula_source,
                 float(style.fontSize),
                 "#047857" if is_correct else "#101B35",
+                display=True,   # an option made of one formula: its fractions are as large as the digits (E9)
             )
             if formula_source
             else None
@@ -1985,12 +2045,12 @@ def _formula_requests_from_value(
 ) -> list[tuple[str, float, str]]:
     """Collect KaTeX fragments exactly as the mixed-text drawer will use them."""
     requests: list[tuple[str, float, str]] = []
-    for kind, fragment in _split_print_parts(value):
+    for kind, fragment, display in _math_parts(value):
         if kind != "math":
             continue
         formula = _formula_for_math_renderer(fragment)
         if formula:
-            requests.append((formula, float(font_size), color))
+            requests.append((_display_style(formula) if display else formula, float(font_size), color))
     return requests
 
 
@@ -2033,7 +2093,7 @@ def _prewarm_variant_math(doc: _PdfDocument, variant: dict[str, Any], *, key: bo
                 if formula_source:
                     formula = _formula_for_math_renderer(formula_source)
                     if formula:
-                        requests.append((formula, option_font_size, "#101B35"))
+                        requests.append((_display_style(formula), option_font_size, "#101B35"))
                 else:
                     requests.extend(_formula_requests_from_value(
                         value,

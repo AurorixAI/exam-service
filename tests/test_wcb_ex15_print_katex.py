@@ -85,19 +85,19 @@ class Fake:
 
 def test_one_refused_formula_costs_only_itself(monkeypatch):
     n = print_pdf._katex_batch_size() - 2                           # one batch (30 with the old size of 32)
-    reqs = formulas(n, bad={3})
-    fake = Fake(monkeypatch, refuse={reqs[3][0]})
+    reqs = formulas(n, bad={1})
+    fake = Fake(monkeypatch, refuse={reqs[1][0]})
     done = print_pdf._render_katex_artifacts(reqs)
-    assert set(done) == set(reqs) - {reqs[3]}                       # all but one drawn, the refused one left for the fallback
+    assert set(done) == set(reqs) - {reqs[1]}                       # all but one drawn, the refused one left for the fallback
     assert fake.count("node") == 1 and fake.count("chromium") == 1
-    assert reqs[3][0] in print_pdf._KATEX_BROKEN
+    assert reqs[1][0] in print_pdf._KATEX_BROKEN
     print(f"\nEX-15 {n} formulas, 1 refused: node+chromium calls {fake.count('node')}+{fake.count('chromium')}, drawn {len(done)}/{n}")
 
 
 def test_the_old_script_loses_the_whole_batch(monkeypatch):
     """The same input with a script that throws on the refused formula (the code of origin/main): everything is lost, then 29 single launches."""
-    reqs = formulas(print_pdf._katex_batch_size() - 2, bad={3})
-    fake = Fake(monkeypatch, refuse={reqs[3][0]}, legacy_node=True)
+    reqs = formulas(print_pdf._katex_batch_size() - 2, bad={1})
+    fake = Fake(monkeypatch, refuse={reqs[1][0]}, legacy_node=True)
     done = print_pdf._render_katex_artifacts(reqs)
     assert done == {} and fake.count("chromium") == 0
     # what the paper path did next (origin/main): every formula alone
@@ -122,7 +122,7 @@ def test_a_refused_formula_is_never_sent_to_katex_again(monkeypatch):
 
 def test_a_failed_batch_keeps_the_ones_before_it_and_the_next_is_tried(monkeypatch):
     B = print_pdf._katex_batch_size()
-    reqs = formulas(2 * B + 6)                                         # batches of B, B, 6
+    reqs = formulas(2 * B + (B - 2))                                         # batches of B, B, B - 2
     fake = Fake(monkeypatch, chromium_fail_batches={1})
     done = print_pdf._render_katex_artifacts(reqs)
     assert set(done) == set(reqs[:B]) | set(reqs[2 * B:])             # batch 2 lost, batch 1 kept, batch 3 drawn
@@ -131,7 +131,7 @@ def test_a_failed_batch_keeps_the_ones_before_it_and_the_next_is_tried(monkeypat
 
 def test_a_node_failure_of_a_batch_costs_that_batch_only(monkeypatch):
     B = print_pdf._katex_batch_size()
-    reqs = formulas(2 * B + 6)
+    reqs = formulas(2 * B + (B - 2))
     fake = Fake(monkeypatch, node_fail_batches={0})
     done = print_pdf._render_katex_artifacts(reqs)
     assert set(done) == set(reqs[B:])
@@ -139,7 +139,7 @@ def test_a_node_failure_of_a_batch_costs_that_batch_only(monkeypatch):
 
 def test_a_hung_browser_stops_the_document_and_keeps_what_was_drawn(monkeypatch):
     B = print_pdf._katex_batch_size()
-    reqs = formulas(2 * B + 6)
+    reqs = formulas(2 * B + (B - 2))
     fake = Fake(monkeypatch, chromium_hang_batches={1}, chromium_seconds=20.0)
     token = print_pdf._katex_deadline.set(fake.now + 60)
     try:
