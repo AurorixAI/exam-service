@@ -103,10 +103,16 @@ def snapshot(kit: str, tasks: int = 20, seed: int = 0) -> dict:
     from src.domain.print_package import build_default_print_layout, build_print_snapshot
 
     variants = [{"variant_number": v, "tasks": [dict(t, task_id=f"{t['task_id']}-v{v}") for t in _tasks(kit, tasks, seed + v - 1)]} for v in (1, 2)]
-    return build_print_snapshot(
+    built = build_print_snapshot(
         exam_id=f"bench-{kit}", title="Контрольная работа", subject="Математика", group_name="Математика-9", class_level=9,
         lesson_id="bench-lesson", lesson_date="2026-12-10", total_time_minutes=45, variants=variants, layout=build_default_print_layout(variants),
     )
+    if kit == "figures":     # a snapshot gets the figure from the figures service AFTER it is built (the route embeds it): same here
+        for variant in built["variants"]:
+            for index, task in enumerate(variant["tasks"], 1):
+                if index % 2:
+                    task["question_image"] = {"content_type": "image/png", "data_base64": _png(index + 31 * variant["variant_number"]), "sha256": f"bench{index}"}
+    return built
 
 
 def _pages(pdf: bytes) -> int:
