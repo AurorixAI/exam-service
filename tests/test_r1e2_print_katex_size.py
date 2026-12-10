@@ -120,7 +120,7 @@ def test_the_render_version_of_the_cached_pdf_changed():
 
 
 def test_the_batch_leaves_the_memory_margin():
-    assert print_runtime.DEFAULT_KATEX_BATCH == 5 and print_pdf._KATEX_BATCH_ROW_HEIGHT == 128 and print_pdf.KATEX_PRINT_SCALE == 1.38
+    assert print_runtime.DEFAULT_KATEX_BATCH == 6 and print_pdf._KATEX_BATCH_ROW_HEIGHT == 128 and print_pdf.KATEX_PRINT_SCALE == 1.38
 
 
 @pytest.mark.parametrize("value, flags", [
