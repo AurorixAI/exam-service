@@ -283,7 +283,8 @@ def test_ex59_helper_processes_do_not_inherit_our_secrets(monkeypatch):
     }.items():
         monkeypatch.setenv(name, value)
     env = print_pdf._child_process_env()
-    assert env["PATH"] == "/usr/bin:/bin" and env["HOME"] == "/home/x"
+    assert env["PATH"] == "/usr/bin:/bin"
+    assert env["HOME"] != "/home/x"        # READY-1 E1: the children get the container's one writable print home, not whatever HOME the service has
     assert not set(env) & {"DATABASE_URL", "GEMINI_API_KEY", "INTERNAL_SERVICE_TOKEN", "AZURE_DEEPSEEK_API_KEY", "REDIS_URL"}
 
 
@@ -298,7 +299,7 @@ def test_ex59_node_and_chromium_are_started_with_the_minimal_environment(monkeyp
 
     monkeypatch.setattr(print_pdf.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(print_pdf.Path, "is_file", lambda self: True)
-    monkeypatch.setattr(print_pdf.subprocess, "run", fake_run)
+    monkeypatch.setattr(print_pdf.print_runtime, "run_child", fake_run)
     print_pdf._render_katex_artifacts([("x^2", 12.0, "#000000")])
     assert seen and seen[0][0] == "/usr/bin/node"
     node_env = seen[0][1]
@@ -318,7 +319,7 @@ def test_ex59_chromium_gets_an_explicit_environment_too(monkeypatch):
 
     monkeypatch.setattr(print_pdf.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(print_pdf.Path, "is_file", lambda self: True)
-    monkeypatch.setattr(print_pdf.subprocess, "run", fake_run)
+    monkeypatch.setattr(print_pdf.print_runtime, "run_child", fake_run)
     print_pdf._render_katex_artifacts([("x^2", 12.0, "#000000")])
     chromium = [e for c, e in seen if "chromium" in c]
     assert chromium and chromium[0] is not None and "INTERNAL_SERVICE_TOKEN" not in chromium[0]

@@ -412,6 +412,10 @@ def test_ex21_a_missing_variant_pdf_is_a_404_before_any_rendering(client, db, mo
     rendered = []
     for name in ("render_student_exam_pdf", "render_teacher_key_pdf"):
         monkeypatch.setattr(router_module, name, lambda *a, **k: rendered.append(a) or b"%PDF")
+    from src.domain.print_pdf import PrintResult
+
+    # the print-package routes draw through render_print_pdf (READY-1 E5)
+    monkeypatch.setattr(router_module, "render_print_pdf", lambda *a, **k: rendered.append(a) or PrintResult(b"%PDF", cacheable=False))
     resp = client.get(f"{API}/exams/{exam.id}/print-package/{kind}/{number}.pdf")
     assert resp.status_code == 404 and "не найден" in resp.json()["detail"]
     assert rendered == []

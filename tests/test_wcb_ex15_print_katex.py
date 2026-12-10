@@ -7,7 +7,7 @@ The old behaviour (measured against the code of origin/main with the same fake n
 Now: node marks the refused formulas (``<!--failed:i,j-->``, their rows stay empty), the others are drawn from the same page; a failed or timed
 out batch costs only its formulas; formulas KaTeX refused are never sent to KaTeX again; the document has ONE budget (60 s) of node/Chromium time,
 after it every remaining formula goes straight to the fallback renderer.  ``throwOnError`` stays true (a red TeX source in the paper is worse).
-``subprocess.run`` is replaced (pattern of test_wa4_public_surfaces), the clock is a fake one: no real browser, no real time."""
+``print_runtime.run_child`` (node and Chromium in their own group, READY-1 E2) is replaced (pattern of test_wa4_public_surfaces), the clock is a fake one: no real browser, no real time."""
 from __future__ import annotations
 
 import json
@@ -43,7 +43,7 @@ class Fake:
         self.chromium_batches = 0
         monkeypatch.setattr(print_pdf.shutil, "which", lambda name: f"/usr/bin/{name}")
         monkeypatch.setattr(print_pdf.Path, "is_file", lambda self: True)
-        monkeypatch.setattr(print_pdf.subprocess, "run", self)
+        monkeypatch.setattr(print_pdf.print_runtime, "run_child", self)
         monkeypatch.setattr(print_pdf, "time", types.SimpleNamespace(monotonic=lambda: self.now, sleep=lambda s: None), raising=False)
         monkeypatch.setattr(print_pdf, "_KATEX_BROKEN", set(), raising=False)
         monkeypatch.setattr(print_pdf, "_MATH_ARTIFACT_CACHE", {})
@@ -84,19 +84,20 @@ class Fake:
 
 
 def test_one_refused_formula_costs_only_itself(monkeypatch):
-    reqs = formulas(30, bad={7})
-    fake = Fake(monkeypatch, refuse={reqs[7][0]})
+    n = print_pdf._katex_batch_size() - 2                           # one batch (30 with the old size of 32)
+    reqs = formulas(n, bad={3})
+    fake = Fake(monkeypatch, refuse={reqs[3][0]})
     done = print_pdf._render_katex_artifacts(reqs)
-    assert set(done) == set(reqs) - {reqs[7]}                       # 29 drawn, the refused one left for the fallback
+    assert set(done) == set(reqs) - {reqs[3]}                       # all but one drawn, the refused one left for the fallback
     assert fake.count("node") == 1 and fake.count("chromium") == 1
-    assert reqs[7][0] in print_pdf._KATEX_BROKEN
-    print(f"\nEX-15 30 formulas, 1 refused: node+chromium calls {fake.count('node')}+{fake.count('chromium')}, drawn {len(done)}/30")
+    assert reqs[3][0] in print_pdf._KATEX_BROKEN
+    print(f"\nEX-15 {n} formulas, 1 refused: node+chromium calls {fake.count('node')}+{fake.count('chromium')}, drawn {len(done)}/{n}")
 
 
 def test_the_old_script_loses_the_whole_batch(monkeypatch):
     """The same input with a script that throws on the refused formula (the code of origin/main): everything is lost, then 29 single launches."""
-    reqs = formulas(30, bad={7})
-    fake = Fake(monkeypatch, refuse={reqs[7][0]}, legacy_node=True)
+    reqs = formulas(print_pdf._katex_batch_size() - 2, bad={3})
+    fake = Fake(monkeypatch, refuse={reqs[3][0]}, legacy_node=True)
     done = print_pdf._render_katex_artifacts(reqs)
     assert done == {} and fake.count("chromium") == 0
     # what the paper path did next (origin/main): every formula alone
@@ -104,8 +105,8 @@ def test_the_old_script_loses_the_whole_batch(monkeypatch):
     for r in reqs:
         singles += 1
         print_pdf._render_katex_artifacts([r])
-    print(f"EX-15 origin/main behaviour: drawn 0/30 from the batch, then {singles} single node launches (+ a Chromium each for the 29 good ones in production)")
-    assert singles == 30
+    print(f"EX-15 origin/main behaviour: drawn 0/{len(reqs)} from the batch, then {singles} single node launches (+ a Chromium each for the good ones in production)")
+    assert singles == len(reqs)
 
 
 def test_a_refused_formula_is_never_sent_to_katex_again(monkeypatch):
@@ -120,29 +121,32 @@ def test_a_refused_formula_is_never_sent_to_katex_again(monkeypatch):
 
 
 def test_a_failed_batch_keeps_the_ones_before_it_and_the_next_is_tried(monkeypatch):
-    reqs = formulas(70)                                                # batches of 32, 32, 6
+    B = print_pdf._katex_batch_size()
+    reqs = formulas(2 * B + 6)                                         # batches of B, B, 6
     fake = Fake(monkeypatch, chromium_fail_batches={1})
     done = print_pdf._render_katex_artifacts(reqs)
-    assert set(done) == set(reqs[:32]) | set(reqs[64:])               # batch 2 lost, batch 1 kept, batch 3 drawn
+    assert set(done) == set(reqs[:B]) | set(reqs[2 * B:])             # batch 2 lost, batch 1 kept, batch 3 drawn
     assert fake.count("chromium") == 3
 
 
 def test_a_node_failure_of_a_batch_costs_that_batch_only(monkeypatch):
-    reqs = formulas(70)
+    B = print_pdf._katex_batch_size()
+    reqs = formulas(2 * B + 6)
     fake = Fake(monkeypatch, node_fail_batches={0})
     done = print_pdf._render_katex_artifacts(reqs)
-    assert set(done) == set(reqs[32:])
+    assert set(done) == set(reqs[B:])
 
 
 def test_a_hung_browser_stops_the_document_and_keeps_what_was_drawn(monkeypatch):
-    reqs = formulas(70)
+    B = print_pdf._katex_batch_size()
+    reqs = formulas(2 * B + 6)
     fake = Fake(monkeypatch, chromium_hang_batches={1}, chromium_seconds=20.0)
     token = print_pdf._katex_deadline.set(fake.now + 60)
     try:
         done = print_pdf._render_katex_artifacts(reqs)
-        assert set(done) == set(reqs[:32])                             # the batch before the hang is kept
+        assert set(done) == set(reqs[:B])                              # the batch before the hang is kept
         assert fake.count("chromium") == 2                             # the third batch is not even started
-        assert all(print_pdf._render_katex_artifact(*r) is None for r in reqs[32:40])      # the rest of the document: fallback at once
+        assert all(print_pdf._render_katex_artifact(*r) is None for r in reqs[B:B + 8])      # the rest of the document: fallback at once
         assert fake.count("chromium") == 2
     finally:
         print_pdf._katex_deadline.reset(token)
@@ -158,16 +162,17 @@ def test_a_hung_browser_without_a_document_budget_does_not_poison_the_thread(mon
 
 def test_the_document_budget_limits_the_browser_time(monkeypatch):
     """Slow (not hung) Chromium: 25 s per batch.  Budget 60 s -> 3 batches at most, then the fallback; the timeouts handed to the processes shrink."""
-    reqs = formulas(32 * 6)
+    B = print_pdf._katex_batch_size()
+    reqs = formulas(B * 6)
     fake = Fake(monkeypatch, chromium_seconds=25.0)
     token = print_pdf._katex_deadline.set(fake.now + print_pdf.KATEX_DOCUMENT_BUDGET_S)
     try:
         done = print_pdf._render_katex_artifacts(reqs)
     finally:
         print_pdf._katex_deadline.reset(token)
-    assert fake.count("chromium") == 3 and len(done) == 96
+    assert fake.count("chromium") == 3 and len(done) == 3 * B
     assert [c[2] for c in fake.calls if c[0] == "chromium"] == [20, 20, 10]          # the last launch gets only what is left of the 60 s
-    print(f"EX-15 slow browser (25 s a batch), 192 formulas, budget 60 s: Chromium launches {fake.count('chromium')} (bound 3), drawn {len(done)}")
+    print(f"EX-15 slow browser (25 s a batch), 6 batches, budget 60 s: Chromium launches {fake.count('chromium')} (bound 3), drawn {len(done)}")
 
 
 def test_the_whole_paper_is_still_printed_with_a_refused_formula(monkeypatch):

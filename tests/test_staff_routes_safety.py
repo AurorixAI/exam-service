@@ -456,6 +456,8 @@ def test_no_submitted_works_is_still_a_422(client, db):
 
 @pytest.mark.parametrize("kind,renderer", [("student", "render_student_exam_pdf"), ("teacher-key", "render_teacher_key_pdf")])
 def test_the_print_pdf_is_rendered_with_no_transaction_open(client, db, monkeypatch, kind, renderer):
+    from src.domain.print_pdf import PrintResult
+
     exam = make_exam_in_db(db, status="print_ready")
     exam.delivery_mode = "print"
     db.commit()
@@ -466,14 +468,15 @@ def test_the_print_pdf_is_rendered_with_no_transaction_open(client, db, monkeypa
     db.commit()
     state = {}
 
-    def render(snapshot, variant_number):
+    def render(snapshot, variant_number, *, key, recheck=None):
         state["in_transaction"] = db.in_transaction()
-        return b"%PDF-stub"
+        state["key"] = key
+        return PrintResult(b"%PDF-stub", cacheable=False)
 
-    monkeypatch.setattr(router_module, renderer, render)
+    monkeypatch.setattr(router_module, "render_print_pdf", render)
     resp = client.get(f"{API}/exams/{exam.id}/print-package/{kind}/1.pdf")
     assert resp.status_code == 200 and resp.content == b"%PDF-stub"
-    assert state == {"in_transaction": False}
+    assert state == {"in_transaction": False, "key": kind == "teacher-key"}
 
 
 # ── mini-R3: the long calls have a cap of their own ───────────────────────────────────────────────────────────

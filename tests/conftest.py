@@ -36,6 +36,40 @@ def business_today() -> _date:
     return router._business_today()
 
 
+# ── A hang is a failure with a name (LESSONS 210/211): ``@pytest.mark.time_limit(n)`` / ``pytestmark = pytest.mark.time_limit(n)`` ───────────
+from tests import hang_guard  # noqa: E402
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_configure(config):
+    """The real terminal (not the captured stderr): the mark of a hang must show at once."""
+    config.addinivalue_line("markers", "time_limit(seconds): the test fails with its name and the stacks of all threads when it runs longer (default 1200 s, tests/hang_guard.py)")
+    writer = config.pluginmanager.get_plugin("terminalreporter")
+    hang_guard.REAL_OUT = getattr(writer, "_tw", None) and getattr(writer._tw, "_file", None) or None
+
+
+def _limited(item):
+    return hang_guard.time_limit(hang_guard.limit_for(item), item.nodeid)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_setup(item):
+    with _limited(item):
+        yield
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_call(item):
+    with _limited(item):
+        yield
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_teardown(item, nextitem):
+    with _limited(item):
+        yield
+
+
 # ── SQLite compatibility shim (test-only) ──────────────────────────────────
 # Production runs Postgres; the models use the Postgres ARRAY type
 # (skills_covered / toc_ids_used). SQLite can neither create ARRAY columns nor
