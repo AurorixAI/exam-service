@@ -6,7 +6,6 @@ display style, that the fallback never sees ``\\displaystyle``, that the cache k
 """
 from __future__ import annotations
 
-import shutil
 from io import BytesIO
 from pathlib import Path
 
@@ -14,12 +13,10 @@ import pytest
 from PIL import Image, ImageFont
 
 from src.domain import print_pdf, print_runtime
+from tests.katex_env import needs_katex
 
 pytestmark = pytest.mark.time_limit(240)
 
-ROOT = Path(print_pdf.__file__).resolve().parents[2]
-HAS_KATEX = bool(shutil.which("node") and (shutil.which("chromium") or shutil.which("chromium-browser")) and (ROOT / "node_modules" / "katex").is_dir())
-needs_katex = pytest.mark.skipif(not HAS_KATEX, reason="needs node, Chromium and KaTeX (the Linux image)")
 COLOR = "#101B35"
 OPTION_SIZE = print_pdf._styles()["option"].fontSize
 TASK_SIZE = print_pdf.TASK_FORMULA_FONT_SIZE

@@ -10,7 +10,6 @@ from __future__ import annotations
 import base64
 import importlib.util
 import re
-import shutil
 from io import BytesIO
 from pathlib import Path
 
@@ -19,6 +18,7 @@ from reportlab.lib.units import mm
 
 from src.domain import print_pdf
 from src.domain.print_package import build_default_print_layout, build_print_snapshot
+from tests.katex_env import needs_katex
 
 pytestmark = pytest.mark.time_limit(180)
 
@@ -128,7 +128,7 @@ def test_no_page_of_the_three_sample_kits_is_a_header_or_a_heading_alone(kit, fa
     assert count <= 13
 
 
-@pytest.mark.skipif(not (shutil.which("chromium") or shutil.which("chromium-browser")), reason="needs Chromium (the enlarged KaTeX formulas)")
+@needs_katex
 def test_figures_kit_with_the_enlarged_katex_formulas_starts_on_page_one(monkeypatch):
     pages = _Pages(monkeypatch)
     pdf = print_pdf.render_print_pdf(_bench().snapshot("figures"), 1, key=False).pdf

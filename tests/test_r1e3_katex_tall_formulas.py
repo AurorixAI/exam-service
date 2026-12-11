@@ -6,17 +6,17 @@ Rows are 128 px; a system of five lines of fractions does not fit one.  Its row'
 from __future__ import annotations
 
 import logging
-import shutil
 import time
 from io import BytesIO
 
 import pytest
 
 from src.domain import print_pdf, print_runtime
+from tests.katex_env import needs_katex
 
 pytestmark = [
     pytest.mark.time_limit(240),
-    pytest.mark.skipif(not (shutil.which("chromium") or shutil.which("chromium-browser")) or not shutil.which("node"), reason="needs node and Chromium"),
+    needs_katex,
 ]
 
 COLOR = "#101B35"
