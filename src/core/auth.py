@@ -411,7 +411,7 @@ async def assigned_substitution_lessons(actor: ExamActor, *, strict: bool = Fals
 
     ``strict`` (the live board, R1-B 11.1): ``GET /org/substitutions/lesson-scope`` -> ``lessons`` - ALL the actor's standing assignments by the rule of auth-service's
     ``lesson-access`` (the window of the centre, no ``+30 days`` cut, archived groups too), so the board shows the cards the lesson page opens.  An auth-service
-    that does not have it yet (404, mid roll-out) is asked ``mine`` as before (one INFO line a minute).  401 / 403 is passed on; any other failure is a 503.
+    that does not have it yet (404, mid roll-out) is asked ``mine`` as before (one WARNING line a minute).  401 / 403 is passed on; any other failure is a 503.
     """
     global _last_scope_fallback_log
     base = f"{get_settings().auth_service_url.rstrip('/')}/api/v1/auth/org/substitutions"
@@ -423,7 +423,7 @@ async def assigned_substitution_lessons(actor: ExamActor, *, strict: bool = Fals
                     now = time.monotonic()
                     if _last_scope_fallback_log is None or now - _last_scope_fallback_log >= _SCOPE_FALLBACK_LOG_EVERY:
                         _last_scope_fallback_log = now
-                        log.info("auth-service has no substitutions/lesson-scope yet: the board falls back to substitutions/mine")
+                        log.warning("auth-service has no substitutions/lesson-scope yet: the board falls back to substitutions/mine")
                     response = None
                 elif (refusal := _refused(response)) is not None:
                     raise refusal

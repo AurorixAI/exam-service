@@ -282,7 +282,8 @@ def test_an_auth_service_without_lesson_scope_falls_back_to_mine_and_logs_once_a
         assert "E_SUB_OK" in world.ids() and "E_SUB_OLD" not in world.ids()
         assert world.ids()
     assert any(path.endswith("/substitutions/mine") for path in world.auth.seen)
-    assert sum(r.name == core_auth.log.name and "lesson-scope" in r.getMessage() for r in caplog.records) == 1
+    lines = [r for r in caplog.records if r.name == core_auth.log.name and "lesson-scope" in r.getMessage()]
+    assert len(lines) == 1 and lines[0].levelno == logging.WARNING
 
 
 @pytest.mark.parametrize("broken", ["/auth/org/groups", "/auth/org/substitutions/lesson-scope", "/auth/org/substitutions/mine"])
