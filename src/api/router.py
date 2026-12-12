@@ -3174,7 +3174,7 @@ def get_live_exam_dashboard_summary(
         except HTTPException as exc:
             if exc.status_code != status.HTTP_503_SERVICE_UNAVAILABLE:
                 raise
-            raise HTTPException(exc.status_code, exc.detail, headers={"Retry-After": "5"}) from exc
+            raise HTTPException(exc.status_code, exc.detail, headers={"Retry-After": "2"}) from exc
     candidates = query.order_by(GeneratedExam.updated_at.desc()).limit(100).all()
 
     result: list[LiveExamDashboardResponse] = []

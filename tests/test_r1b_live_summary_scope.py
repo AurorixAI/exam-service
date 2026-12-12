@@ -272,16 +272,17 @@ def test_the_substitute_cards_equal_the_set_of_the_previous_lesson_access_check(
     assert shown == expected          # hand-computed: the cancelled assignment is out, the archived group's lesson is in
 
 
-def test_an_auth_service_without_lesson_scope_falls_back_to_mine_and_logs_once_a_minute(world, caplog):
+def test_an_auth_service_without_lesson_scope_falls_back_to_mine_and_logs_once_a_minute(world, caplog, monkeypatch):
     """Kills a board that is a 503 during the roll-out (old auth answers 404 on ``lesson-scope``), and a log line per request."""
     _centre(world)
+    monkeypatch.setattr(core_auth, "_last_scope_fallback_log", None)
     world.auth.scope_supported = False
     world.as_(T1)
     with caplog.at_level(logging.INFO, logger=core_auth.log.name):
         assert "E_SUB_OK" in world.ids() and "E_SUB_OLD" not in world.ids()
         assert world.ids()
     assert any(path.endswith("/substitutions/mine") for path in world.auth.seen)
-    assert sum("lesson-scope" in r.getMessage() for r in caplog.records) == 1
+    assert sum(r.name == core_auth.log.name and "lesson-scope" in r.getMessage() for r in caplog.records) == 1
 
 
 @pytest.mark.parametrize("broken", ["/auth/org/groups", "/auth/org/substitutions/lesson-scope", "/auth/org/substitutions/mine"])
