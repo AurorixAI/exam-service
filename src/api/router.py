@@ -2788,7 +2788,7 @@ def _submitted_counts(db: Session, exam_ids: list[str]) -> dict[str, int]:
     return {exam_id: count for exam_id, count in rows}
 
 
-def _teacher_visibility_clause(db: Session, actor: ExamActor, request: Optional[Request] = None):
+def _teacher_visibility_clause(db: Session, actor: ExamActor, request: Optional[Request] = None, *, strict: bool = False):
     """EX-01: what a non-admin may see, as a condition of the SQL query itself - so that the page limit counts only visible exams.
 
     The rule is the one of ``require_exam_access`` (``core.auth.exam_access_group``): an unassigned library template belongs to
@@ -2797,12 +2797,15 @@ def _teacher_visibility_clause(db: Session, actor: ExamActor, request: Optional[
     Two auth-service calls per request, however many groups the centre has (R3: it used to be one per group of the centre,
     plus a lesson lookup for each foreign one): the groups he teaches, and his substitute lessons.  Both are kept on the request,
     so a second use of the clause (count, page) does not ask again.  Unavailable group list = 503 (never a silently shorter
-    library); a failing substitute list only leaves the substitute lessons out (logged).
+    library); a failing substitute list only leaves the substitute lessons out (logged).  ``strict`` (the live board, R1-B): a failing substitute
+    list is a 503 too - the board must not lose a card because a helper query failed.
     """
     scope = getattr(getattr(request, "state", None), "library_scope", None)
     if scope is None:
         groups = _await(core_auth.teacher_group_ids(actor), db)
-        substituted = _await(core_auth.assigned_substitution_lessons(actor), db)
+        substituted = _await(
+            core_auth.assigned_substitution_lessons(actor, strict=True) if strict else core_auth.assigned_substitution_lessons(actor), db
+        )
         scope = (groups, substituted)
         if request is not None:
             request.state.library_scope = scope
@@ -3153,22 +3156,26 @@ def get_live_exam_dashboard_summary(
     state instead of a card abruptly disappearing at zero.
     """
     recent_cutoff = business_clock.utc_now() - timedelta(hours=6)
-    candidates = (
-        _without_task_json(db.query(GeneratedExam))
-        .filter(
-            GeneratedExam.org_id == actor.org_id,
-            or_(
-                GeneratedExam.status.in_(["lobby", "print_ready", "active"]),
-                and_(
-                    GeneratedExam.status == "closed",
-                    GeneratedExam.updated_at >= recent_cutoff,
-                ),
+    query = _without_task_json(db.query(GeneratedExam)).filter(
+        GeneratedExam.org_id == actor.org_id,
+        or_(
+            GeneratedExam.status.in_(["lobby", "print_ready", "active"]),
+            and_(
+                GeneratedExam.status == "closed",
+                GeneratedExam.updated_at >= recent_cutoff,
             ),
-        )
-        .order_by(GeneratedExam.updated_at.desc())
-        .limit(100)
-        .all()
+        ),
     )
+    if not actor.is_org_admin:
+        # R1-B: the teacher's scope (his groups + his substitute lessons: two calls, whatever the number of groups) is a condition of the query, so the
+        # limit of 100 counts HIS exams and no whole-group page is asked for.  A failing scope query is a 503, never a shorter board.
+        try:
+            query = query.filter(_teacher_visibility_clause(db, actor, strict=True))
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_503_SERVICE_UNAVAILABLE:
+                raise
+            raise HTTPException(exc.status_code, exc.detail, headers={"Retry-After": "5"}) from exc
+    candidates = query.order_by(GeneratedExam.updated_at.desc()).limit(100).all()
 
     result: list[LiveExamDashboardResponse] = []
     eligible: list[GeneratedExam] = []
@@ -3192,9 +3199,9 @@ def get_live_exam_dashboard_summary(
             continue
         eligible.append(exam)
 
-    # One concurrent round of group lookups for the whole snapshot, after the read transaction was ended.  A deleted
-    # group on a historical exam must never make the complete operational dashboard unavailable.
-    decisions = _exam_access_decisions(db, eligible, actor)
+    # The administrator: one concurrent round of group lookups (none are needed - he sees every group).  A teacher's exams were already chosen by
+    # the scope in the query above: every card of ``eligible`` is his, and the side writes below happen only for them.
+    decisions = _exam_access_decisions(db, eligible, actor) if actor.is_org_admin else {exam.id: True for exam in eligible}
 
     for exam in eligible:
         if not decisions[exam.id]:

@@ -118,6 +118,17 @@ def test_the_library_page_of_50_exams(admin_client, db, fifty, monkeypatch):
 
 
 def test_the_live_board(client, db, fifty, monkeypatch):
+    from src.core import auth as core_auth
+
+    async def my_groups(actor):                    # the board takes his scope from auth in two calls (R1-B): his group, no substitute lessons
+        return {TEST_GROUP_ID}
+
+    async def no_substitution(actor, strict=False):
+        return {}
+
+    monkeypatch.setattr(core_auth, "teacher_group_ids", my_groups)
+    monkeypatch.setattr(core_auth, "assigned_substitution_lessons", no_substitution)
+
     def call():
         r = client.get(f"{API}/exams/live-summary")
         assert r.status_code == 200, r.text

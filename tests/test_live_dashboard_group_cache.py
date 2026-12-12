@@ -1,4 +1,4 @@
-"""Live dashboard: a teacher's own grouped exams share one cached group lookup."""
+"""Live dashboard: a teacher's own grouped exams cost no group lookup at all - his scope (two list calls) is a condition of the query (R1-B 3.1)."""
 import asyncio
 from unittest.mock import AsyncMock
 
@@ -19,6 +19,17 @@ def _own_exams(db, n):
     return exams
 
 
+def _scope(monkeypatch, groups):
+    async def teacher_groups(actor):
+        return set(groups)
+
+    async def no_substitution(actor, strict=False):
+        return {}
+
+    monkeypatch.setattr(auth, "teacher_group_ids", teacher_groups)
+    monkeypatch.setattr(auth, "assigned_substitution_lessons", no_substitution)
+
+
 def test_own_grouped_exams_do_not_trigger_per_exam_auth_call(db, monkeypatch):
     # Reuse the fixture-built exam, then clone it into 3 own exams of one group.
     first = make_exam_in_db(db)
@@ -30,27 +41,26 @@ def test_own_grouped_exams_do_not_trigger_per_exam_auth_call(db, monkeypatch):
     assert not actor.is_org_admin
     guard = AsyncMock(return_value=dict(TEST_GROUP))
     monkeypatch.setattr(auth, "require_group_access", guard)
+    _scope(monkeypatch, {TEST_GROUP_ID})
 
     result = asyncio.run(run_in_threadpool(router.get_live_exam_dashboard_summary, db=db, actor=actor))
 
     assert len(result) == 3  # own exams still visible
-    assert guard.await_count == 1  # one lookup for the group, not one per exam
-    guard.assert_awaited_with(actor, TEST_GROUP_ID)
+    assert guard.await_count == 0  # no per-exam and no per-group lookup: the whole group page is never asked for from the board
 
 
 def test_own_exam_still_hidden_when_group_access_is_lost(db, monkeypatch):
-    from fastapi import HTTPException
-
     first = make_exam_in_db(db)
     db.delete(first)
     db.commit()
     _own_exams(db, 2)
 
     actor = make_actor("teacher")
-    guard = AsyncMock(side_effect=HTTPException(403, "Group has another teacher"))
+    guard = AsyncMock(return_value=dict(TEST_GROUP))
     monkeypatch.setattr(auth, "require_group_access", guard)
+    _scope(monkeypatch, set())  # the group has another teacher now: it is not in the list of HIS groups
 
     result = asyncio.run(run_in_threadpool(router.get_live_exam_dashboard_summary, db=db, actor=actor))
 
     assert result == []  # authorization semantics unchanged: author loses access
-    assert guard.await_count == 1  # negative result cached per group too
+    assert guard.await_count == 0

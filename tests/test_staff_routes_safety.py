@@ -287,10 +287,10 @@ def test_no_database_statement_ever_runs_on_the_event_loop_thread(client, db, st
     async def my_groups(actor):
         return {TEST_GROUP_ID}
 
-    async def no_substitution(actor):
+    async def no_substitution(actor, strict=False):  # the live board asks strictly (R1-B), the library as before
         return {}
 
-    monkeypatch.setattr(core_auth, "teacher_group_ids", my_groups)             # the library asks auth for his groups (2 list calls), not per exam
+    monkeypatch.setattr(core_auth, "teacher_group_ids", my_groups)             # the library and the live board ask auth for his groups (2 list calls), not per exam
     monkeypatch.setattr(core_auth, "assigned_substitution_lessons", no_substitution)
     exam = make_exam_in_db(db, tasks=[make_task("TASK_001", answer="3")], status="active")
     exam.access_code = "LOOP0001"

@@ -382,12 +382,13 @@ async def teacher_group_ids(actor: ExamActor) -> set[str]:
 SUBSTITUTE_PAST_DAYS = 7  # the days back a substitute still sees the exam of a lesson he led (auth-service's lesson-access window)
 
 
-async def assigned_substitution_lessons(actor: ExamActor) -> dict[str, set]:
+async def assigned_substitution_lessons(actor: ExamActor, *, strict: bool = False) -> dict[str, set]:
     """ONE call: ``{group_id: {(lesson_id, lesson_date)}}`` of the lessons the actor is the SUBSTITUTE in (``GET /org/substitutions/mine?past_days=7`` -> ``assignedToMe``:
     the last 7 days, today and the coming days - the window ``lesson-access`` has always given a substitute).  An auth-service that does not know ``past_days`` ignores it
     (FastAPI skips an unknown query parameter) and answers from today: the older lessons are then missing from the list, nothing else changes.
 
     Best effort: if it fails, the substitute lessons simply are not listed (and a line is logged); the teacher's own library is never refused because of it.
+    ``strict`` (the live board): a failure is a 503 - a board that silently drops the substitute's lesson is worse than «try again».
     """
     url = f"{get_settings().auth_service_url.rstrip('/')}/api/v1/auth/org/substitutions/mine"
     try:
@@ -397,6 +398,8 @@ async def assigned_substitution_lessons(actor: ExamActor) -> dict[str, set]:
             raise ValueError(f"HTTP {response.status_code}")
         assigned = response.json().get("assignedToMe") or []
     except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        if strict:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Не удалось проверить доступ к урокам замены. Повторите попытку.") from exc
         log.warning("substitute lessons of user %s are not listed in the library: %s", actor.user_id, type(exc).__name__)
         return {}
     lessons: dict[str, set] = {}
