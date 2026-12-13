@@ -709,7 +709,12 @@ async def _substitute_lessons_batch(actor: ExamActor, group_ids: list[str]) -> d
         async with gate:
             return await core_auth.substitute_lessons(actor, group_id)
 
-    results = await asyncio.gather(*(one(group_id) for group_id in group_ids))
+    # ALGO-72 А14: a failed lookup (cabinet down / 5xx / 401 / foreign 403) is an error of the whole area, not a quietly missing card.  Every lookup is awaited first
+    # (none is left running behind the error); the error of the first failed group (in the order asked) is the one raised.
+    results = await asyncio.gather(*(one(group_id) for group_id in group_ids), return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
     return dict(zip(group_ids, results))
 
 

@@ -135,9 +135,17 @@ def _forwarded_auth_headers(request: Request) -> dict[str, str]:
     return headers
 
 
+def _require_credentials(request: Request) -> None:
+    """ALGO-72 А13: a request with no credential headers is 401 BEFORE it takes a place of a pool - a nameless request must not use up (or be told «busy» by) the places that
+    protect the calls to auth-service.  The full check of the rights stays after the place (it is the very call the pool limits)."""
+    if getattr(request.state, "exam_actor", None) is None and not _forwarded_auth_headers(request):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Требуется аутентификация")
+
+
 async def require_exam_staff(request: Request) -> AsyncIterator[ExamActor]:
     """Take a staff slot (503 + Retry-After when the worker is full), resolve the actor, hold the slot until the end
     of the request.  A yield-dependency: FastAPI releases the slot when the response is done, whatever happened."""
+    _require_credentials(request)
     slots = staff_slots()
     if not slots.try_acquire(write=request.method not in {"GET", "HEAD", "OPTIONS"}):
         global _last_refusal_log
@@ -158,6 +166,7 @@ async def require_exam_staff(request: Request) -> AsyncIterator[ExamActor]:
 async def require_heavy_staff(request: Request) -> AsyncIterator[ExamActor]:
     """``require_exam_staff`` for a LONG call (LLM report, PDF rendering): a slot of the small heavy pool instead of a
     staff slot, so a handful of 2-minute reports cannot starve the dashboards; beyond the pool 503 + Retry-After 10."""
+    _require_credentials(request)
     slots = heavy_slots()
     if not slots.try_acquire():
         log.warning("heavy slots exhausted (%d of %d in use): refusing %s", slots.in_use, slots.size, request.url.path)
@@ -334,10 +343,27 @@ def exam_lesson_key(exam: object) -> Optional[tuple]:
     return (str(lesson_id), str(lesson_date)) if lesson_id and lesson_date else None
 
 
+SUBSTITUTION_CHECK_FAILED = "Не удалось проверить замену — повторите"
+
+
+def _cabinet_code(response: httpx.Response) -> Optional[str]:
+    """The ``code`` of a coded refusal of auth-service (``{"detail": {"code": ..., "message": ...}}``), or ``None``."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    code = detail.get("code") if isinstance(detail, dict) else None
+    return code if isinstance(code, str) else None
+
+
 async def lesson_access(actor: ExamActor, group_id: str) -> Optional[dict]:
     """LOGIC-B2 (D-1): auth-service's ``lesson-access`` of ``group_id`` for the actor: the group (id, name, class_level, ...) and ONLY the lessons he SUBSTITUTES in
     (``lessons: [{lessonId, lessonDate}]``).  A substitute has no access to the group page (no roster, no journal); what he may touch is the exam of the lesson he leads.
-    Anything but a clear 200 for a substitution of this centre is "no access" (fail closed)."""
+
+    ALGO-72 А14 + В3: «no» and «do not know» are told apart.  ``None`` = he does not substitute there: 200 of another centre or without a substitution, 404, 403 with the code
+    ``NOT_LESSON_TEACHER`` (the usual answer to every ordinary teacher).  401 and any other 403 are passed on as they are.  A transport error, a time-out, 5xx, or any other
+    answer that is not clear is a 503 «Не удалось проверить замену — повторите»: never a quiet «no».  There is no «last known state» (no cache)."""
     try:
         UUID(str(group_id))
     except (TypeError, ValueError, AttributeError):
@@ -346,14 +372,23 @@ async def lesson_access(actor: ExamActor, group_id: str) -> Optional[dict]:
     try:
         async with pooled_client(timeout=5.0) as client:
             response = await client.get(url, headers=dict(actor.auth_headers))
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, SUBSTITUTION_CHECK_FAILED) from exc
+    code = response.status_code
+    if code == status.HTTP_404_NOT_FOUND:
         return None
-    if response.status_code != 200:
-        return None
+    if code == status.HTTP_401_UNAUTHORIZED:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Требуется аутентификация")
+    if code == status.HTTP_403_FORBIDDEN:
+        if _cabinet_code(response) == "NOT_LESSON_TEACHER":
+            return None
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Нет доступа к проверке замены. Войдите заново или обратитесь к администратору центра.")
+    if code != 200:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, SUBSTITUTION_CHECK_FAILED)
     try:
         data = response.json()
-    except ValueError:
-        return None
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, SUBSTITUTION_CHECK_FAILED) from exc
     if not isinstance(data, dict) or str(data.get("org_id") or actor.org_id) != actor.org_id or not data.get("substitution"):
         return None
     return data
