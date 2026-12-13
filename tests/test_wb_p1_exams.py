@@ -516,13 +516,20 @@ def test_filters_apply_with_the_access_rule(client, two_teachers):
     assert body["total"] == 0                                      # B's group is not his, whatever he asks for
 
 
-def _auth_transport(groups: list[str], assigned: list[dict], seen: list[str], *, groups_status=200, mine_status=200):
-    """auth-service as the library sees it: only the two list routes exist - any other path (a lookup per group) answers 500."""
+def _auth_transport(groups: list[str], assigned: list[dict], seen: list[str], *, groups_status=200, mine_status=200, scope_status=200, scope=True):
+    """auth-service as the library sees it: only the list routes exist - any other path (a lookup per group) answers 500.
+
+    ALGO-72 Э2-1: the library asks ``lesson-scope`` (all standing assignments, no window of days) like the live board; ``scope=False`` is the OLDER cabinet (404 there): the
+    library then asks ``mine`` with ``past_days``."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request.url.path + (f"?{request.url.query.decode()}" if request.url.query else ""))
         if request.url.path.endswith("/auth/org/groups"):
             return httpx.Response(groups_status, json=[{"id": g} for g in groups])
+        if request.url.path.endswith("/auth/org/substitutions/lesson-scope"):
+            if not scope:
+                return httpx.Response(404, json={"detail": "Not Found"})
+            return httpx.Response(scope_status, json={"lessons": [{k: v for k, v in a.items() if k != "daysAgo"} for a in assigned]})
         if request.url.path.endswith("/auth/org/substitutions/mine"):
             # the NEW auth-service: ``past_days`` widens the window back; the older one ignores the parameter and answers from today
             wanted = int(request.url.params.get("past_days", 0))
@@ -553,37 +560,38 @@ def test_a_centre_of_50_groups_costs_the_teacher_two_calls_to_auth_per_page(clie
     _as(TEACHER_A)
     first = client.get(f"{API}/exams", params={"page": 1, "size": 5}).json()
     assert first["total"] == 9 and len(first["items"]) == 5 and {i["group_id"] for i in first["items"]} <= set(ids[:3])
-    assert len(seen) == 2                              # the groups he teaches + his substitute lessons: at most 3, nothing per group
-    assert any(path.endswith("/auth/org/substitutions/mine?past_days=7") for path in seen)
+    assert len(seen) == 2                              # the groups he teaches + his substitute lessons: nothing per group
+    assert any(path.endswith("/auth/org/substitutions/lesson-scope") for path in seen)
     seen.clear()
     second = client.get(f"{API}/exams", params={"page": 2, "size": 5}).json()
     assert len(second["items"]) == 4 and len(seen) == 2    # «Показать ещё» asks the same two again, not more
 
 
-def test_a_failing_substitute_list_leaves_those_lessons_out_but_never_refuses_the_library(client, db, monkeypatch, caplog):
+def test_a_failing_substitute_list_is_a_503_never_a_shorter_library(client, db, monkeypatch):
+    """ALGO-72 Э2-1 (was: the lessons were left out, logged): a substitute must not get 200 without the exam of his lesson - the failing list is a 503 with words."""
     ids = _centre_of_50_groups(db)
     real = httpx.AsyncClient
     assigned = [{"groupId": ids[10], "lessonId": "lesson-1", "lessonDate": "2026-11-03"}]
-    totals = {}
-    for mine_status in (200, 500):
+    results = {}
+    for scope_status in (200, 500):
         monkeypatch.setattr(
             core_auth.httpx, "AsyncClient",
-            lambda *a, _s=mine_status, **k: real(*a, transport=_auth_transport(ids[:3], assigned, [], mine_status=_s), **k),
+            lambda *a, _s=scope_status, **k: real(*a, transport=_auth_transport(ids[:3], assigned, [], scope_status=_s), **k),
         )
         _as(TEACHER_A)
-        with caplog.at_level("WARNING", logger="exam_service.auth"):
-            totals[mine_status] = client.get(f"{API}/exams", params={"page": 1, "size": 50}).json()["total"]
-    assert totals == {200: 9 + 1, 500: 9}                      # the one lesson he substitutes in is listed, and only when auth answers
-    assert "substitute lessons of user" in caplog.text           # the failure is logged, not silent
+        response = client.get(f"{API}/exams", params={"page": 1, "size": 50})
+        results[scope_status] = (response.status_code, response.json()["total"] if response.status_code == 200 else response.json()["detail"])
+    assert results == {200: (200, 9 + 1), 500: (503, "Не удалось проверить доступ к урокам замены. Повторите попытку.")}   # the lesson he substitutes in is listed, only when auth answers
 
 
-def test_a_substitute_sees_the_exam_of_yesterdays_lesson_in_the_library(client, db, monkeypatch):
-    """The owner's decision: a substitute keeps seeing, for 7 days, the exam of a lesson he led (what ``lesson-access`` always gave him)."""
+@pytest.mark.parametrize("scope", [True, False], ids=["lesson-scope", "older-cabinet-mine-past-days"])
+def test_a_substitute_sees_the_exam_of_yesterdays_lesson_in_the_library(client, db, monkeypatch, scope):
+    """The owner's decision: a substitute keeps seeing, for 7 days, the exam of a lesson he led (what ``lesson-access`` always gave him): by ``lesson-scope``, or by ``mine?past_days=7`` of an older cabinet."""
     ids = _centre_of_50_groups(db)
     real = httpx.AsyncClient
     yesterday = {"groupId": ids[20], "lessonId": "lesson-0", "lessonDate": "2026-11-03", "daysAgo": 1}
     today = {"groupId": ids[21], "lessonId": "lesson-1", "lessonDate": "2026-11-04", "daysAgo": 0}
-    monkeypatch.setattr(core_auth.httpx, "AsyncClient", lambda *a, **k: real(*a, transport=_auth_transport(ids[:3], [yesterday, today], [], ), **k))
+    monkeypatch.setattr(core_auth.httpx, "AsyncClient", lambda *a, **k: real(*a, transport=_auth_transport(ids[:3], [yesterday, today], [], scope=scope), **k))
     db.get(GeneratedExam, "EXC_21_1").scheduled_lesson_date = "2026-11-04"      # (EXC_20_0 is bound to lesson-0 of 2026-11-03 already)
     db.commit()
     _as(TEACHER_A)
@@ -614,7 +622,8 @@ def test_an_older_auth_service_that_ignores_past_days_still_answers_from_today(c
     monkeypatch.setattr(
         core_auth.httpx, "AsyncClient",
         lambda *a, **k: real(*a, transport=httpx.MockTransport(lambda r: httpx.Response(
-            200, json=[{"id": g} for g in ids[:3]] if r.url.path.endswith("/groups") else {"assignedToMe": []})), **k),
+            404 if r.url.path.endswith("/lesson-scope") else 200,
+            json=[{"id": g} for g in ids[:3]] if r.url.path.endswith("/groups") else {"assignedToMe": []})), **k),
     )
     _as(TEACHER_A)
     assert client.get(f"{API}/exams", params={"page": 1, "size": 50}).json()["total"] == 9

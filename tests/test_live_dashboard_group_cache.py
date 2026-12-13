@@ -23,7 +23,7 @@ def _scope(monkeypatch, groups):
     async def teacher_groups(actor):
         return set(groups)
 
-    async def no_substitution(actor, strict=False):
+    async def no_substitution(actor):
         return {}
 
     monkeypatch.setattr(auth, "teacher_group_ids", teacher_groups)

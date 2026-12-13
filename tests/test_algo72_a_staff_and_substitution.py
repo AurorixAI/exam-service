@@ -2,7 +2,7 @@
 
 * А13: ``require_exam_staff`` / ``require_heavy_staff`` refuse a request without the credential headers with 401 BEFORE taking a place (a full pool must not
   answer a nameless request 503); a request with headers but without rights is 403 and the place is given back.
-* А14 + В3: ``lesson_access`` - 403 ``NOT_LESSON_TEACHER`` and 404 = «he does not substitute» (None); 401 = 401; any other 403 = 403; transport error, timeout,
+* А14 + В3: ``lesson_access`` - 403 ``NOT_LESSON_TEACHER`` and 404 ``GROUP_NOT_FOUND`` = «he does not substitute» (None); 401 = 401; any other 403 = 403; transport error, timeout,
   5xx (and any other unclear answer) = 503 «Не удалось проверить замену — повторите».  Every reader passes the 503 on instead of a quiet «no».
 """
 from __future__ import annotations
@@ -13,7 +13,6 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from fastapi import Depends, FastAPI, HTTPException
-from fastapi.concurrency import run_in_threadpool
 
 from src.api import router as router_module
 from src.core import auth as core_auth
@@ -185,40 +184,8 @@ def _refuse_group(monkeypatch):
     monkeypatch.setattr(router_module, "require_group_access", lookup)
 
 
-def test_list_of_exams_ordinary_teacher_foreign_group_is_200_without_that_card(db, monkeypatch):
-    """В3: the cabinet's honest «you do not substitute here» (403 NOT_LESSON_TEACHER) must not drop the whole list; only the foreign card is absent, the own substitute card stays."""
-    _refuse_group(monkeypatch)
-    _cabinet(monkeypatch, lambda g: Resp(403, NOT_TEACHER) if g == OTHER_GROUP else Resp(200, dict(ACCESS)))
-    exams = [_exam("FOREIGN", group=OTHER_GROUP), _exam("MINE")]
-    decisions = asyncio.run(run_in_threadpool(router_module._exam_access_decisions, db, exams, make_actor("teacher")))
-    assert decisions == {"FOREIGN": False, "MINE": True}
-
-
-@pytest.mark.parametrize("answer,status_code", [
-    (httpx.ConnectError("down"), 503), (httpx.ReadTimeout("slow"), 503), (Resp(500, {}), 503), (Resp(502, {}), 503), (Resp(401, {}), 401),
-])
-def test_list_of_exams_cabinet_failure_is_an_error_not_a_missing_card(db, monkeypatch, answer, status_code):
-    _refuse_group(monkeypatch)
-    _cabinet(monkeypatch, lambda g: answer)
-    with pytest.raises(HTTPException) as caught:
-        asyncio.run(run_in_threadpool(router_module._exam_access_decisions, db, [_exam("A", group=OTHER_GROUP), _exam("B")], make_actor("teacher")))
-    assert caught.value.status_code == status_code
-
-
-def test_list_error_is_deterministic_and_does_not_leave_pending_lookups(db, monkeypatch):
-    """One failing group among several: the error comes out, no lookup is left running (all were awaited)."""
-    _refuse_group(monkeypatch)
-    done = []
-
-    def answer(g):
-        done.append(g)
-        return httpx.ConnectError("down") if g == OTHER_GROUP else Resp(403, NOT_TEACHER)
-
-    _cabinet(monkeypatch, answer)
-    exams = [_exam("A", group=OTHER_GROUP)] + [_exam(f"B{i}", group=f"11111111-2222-3333-4444-7777777777{i:02d}") for i in range(5)]
-    with pytest.raises(HTTPException) as caught:
-        asyncio.run(run_in_threadpool(router_module._exam_access_decisions, db, exams, make_actor("teacher")))
-    assert caught.value.status_code == 503 and len(done) == 6
+# The three tests of the list reader (``_exam_access_decisions``: ordinary teacher 200 without the foreign card, cabinet failure = error, no lookup left running) moved to
+# ``tests/test_algo72_e2_http.py`` (ALGO-72 Э2-2): the reader was reachable only for an administrator, the library of a teacher is ``GET /exams`` and is tested there.
 
 
 def test_exam_page_of_the_ordinary_teacher_stays_403(monkeypatch):
@@ -241,6 +208,8 @@ def test_exam_page_cabinet_failure_is_not_403_no_access(monkeypatch, answer, sta
     assert caught.value.status_code == status_code
     if status_code == 503:
         assert REPEAT_WORDS in caught.value.detail
+    if status_code == 403:  # Э2-6: the words are compared too, not only the status
+        assert caught.value.detail == "Нет доступа к проверке замены. Войдите заново или обратитесь к администратору центра."
 
 
 def test_exam_page_of_the_substitute_is_open(monkeypatch):

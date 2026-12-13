@@ -127,6 +127,57 @@ def test_library_substitute_of_another_lesson_does_not_get_the_card(client, db, 
     assert _ids(client.get(f"{API}/exams")) == []
 
 
+def test_library_substitute_sees_only_the_exam_of_his_lesson(client, db, monkeypatch):
+    """The exam of the substituted lesson is listed; another lesson of the group, the same lesson on another date, an unbound exam of the group are not."""
+    Cabinet(monkeypatch, scope=Resp(200, SCOPE), mine=Resp(200, MINE))
+    own = _foreign_lesson_exam(db)
+    others = []
+    for i, (lesson, date) in enumerate([("LSN_OTHER", LESSON_DATE), (TEST_LESSON_ID, "2099-01-01"), (None, None)]):
+        row = type(own)(id=f"OTHER{i}", org_id=TEST_ORG_ID, group_id=FOREIGN_GROUP, created_by="the-main-teacher", title="x", status="lobby",
+                        source_mode="topics", variants=own.variants, settings=own.settings, skills_covered=[], toc_ids_used=[], total_time_minutes=45,
+                        variants_count=1, tasks_per_variant=1, scheduled_lesson_id=lesson, scheduled_lesson_date=date)
+        db.add(row)
+        others.append(row.id)
+    db.commit()
+    assert _ids(client.get(f"{API}/exams")) == [own.id]
+
+
+def test_library_costs_two_cabinet_calls_whatever_the_number_of_foreign_groups_and_never_lesson_access(client, db, monkeypatch):
+    cabinet = Cabinet(monkeypatch)
+    own = _foreign_lesson_exam(db)
+    for i in range(12):
+        db.add(type(own)(id=f"F{i}", org_id=TEST_ORG_ID, group_id=f"00000000-0000-0000-0000-{i:012d}", created_by="other", title="x", status="lobby",
+                         source_mode="topics", variants=own.variants, settings=own.settings, skills_covered=[], toc_ids_used=[], total_time_minutes=45,
+                         variants_count=1, tasks_per_variant=1, scheduled_lesson_id=TEST_LESSON_ID if i % 2 else None, scheduled_lesson_date=LESSON_DATE if i % 2 else None))
+    db.commit()
+    assert _ids(client.get(f"{API}/exams")) == []
+    assert (cabinet.asked("/org/groups"), cabinet.asked("/lesson-scope"), cabinet.asked("/mine"), cabinet.asked("/lesson-access")) == (1, 1, 0, 0)
+
+
+def test_library_of_an_admin_needs_no_cabinet_lookup_and_a_foreign_centre_exam_is_never_listed(client, db, monkeypatch):
+    """The administrator sees the whole centre without a single question to the cabinet; the exam of another centre is listed to nobody."""
+    from src.main import app
+    from src.core.auth import require_exam_staff
+    from tests.conftest import make_actor
+
+    cabinet = Cabinet(monkeypatch, groups=Resp(500, {}), scope=Resp(500, {}), mine=Resp(500, {}), access=Resp(500, {}))
+    own = _foreign_lesson_exam(db)
+    foreign = type(own)(id="OTHER_CENTRE", org_id="ORG_ANOTHER", group_id=FOREIGN_GROUP, created_by="x", title="x", status="lobby", source_mode="topics",
+                        variants=own.variants, settings=own.settings, skills_covered=[], toc_ids_used=[], total_time_minutes=45, variants_count=1, tasks_per_variant=1)
+    db.add(foreign)
+    db.commit()
+    app.dependency_overrides[require_exam_staff] = lambda: make_actor("admin")
+    assert _ids(client.get(f"{API}/exams")) == [own.id]
+    assert cabinet.calls == []
+
+
+def test_library_unreachable_group_list_is_503_not_a_missing_group(client, db, monkeypatch):
+    Cabinet(monkeypatch, groups=httpx.ConnectError("down"))
+    _foreign_lesson_exam(db)
+    response = client.get(f"{API}/exams")
+    assert response.status_code == 503 and response.json()["detail"] == "Не удалось проверить доступ к группам. Повторите попытку."
+
+
 SCOPE_FAILURES = [
     pytest.param(Resp(500, {}), id="5xx"),
     pytest.param(Resp(502, {}), id="502"),

@@ -123,7 +123,7 @@ def test_the_live_board(client, db, fifty, monkeypatch):
     async def my_groups(actor):                    # the board takes his scope from auth in two calls (R1-B): his group, no substitute lessons
         return {TEST_GROUP_ID}
 
-    async def no_substitution(actor, strict=False):
+    async def no_substitution(actor):
         return {}
 
     monkeypatch.setattr(core_auth, "teacher_group_ids", my_groups)

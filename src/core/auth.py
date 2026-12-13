@@ -206,7 +206,12 @@ async def _resolve_staff_actor(request: Request) -> ExamActor:
     if response.status_code != 200:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Не удалось подтвердить права доступа")
 
-    data = response.json()
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Не удалось подтвердить права доступа") from exc
+    if not isinstance(data, dict):  # ALGO-72 Э2-5: a 200 with a body of the wrong shape is «do not know», not a 500
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Не удалось подтвердить права доступа")
     role = data.get("org_role") or data.get("role")
     user_id = data.get("id")
     org_id = data.get("default_org_id")
@@ -363,7 +368,12 @@ async def lesson_access(actor: ExamActor, group_id: str) -> Optional[dict]:
 
     ALGO-72 А14 + В3: «no» and «do not know» are told apart.  ``None`` = he does not substitute there: 200 of another centre or without a substitution, 404, 403 with the code
     ``NOT_LESSON_TEACHER`` (the usual answer to every ordinary teacher).  401 and any other 403 are passed on as they are.  A transport error, a time-out, 5xx, or any other
-    answer that is not clear is a 503 «Не удалось проверить замену — повторите»: never a quiet «no».  There is no «last known state» (no cache)."""
+    answer that is not clear is a 503 «Не удалось проверить замену — повторите»: never a quiet «no».  There is no «last known state» (no cache).
+
+    Э2-4: a 404 is «no» ONLY with the code ``GROUP_NOT_FOUND``; any other 404 (no route, a proxy) is «do not know».  Э2-3: a 200 whose JSON is of the wrong shape
+    (not an object; ``lessons`` not a list of objects) is «do not know» too.
+
+    Э2-7 (deliberate): this 503 carries NO ``Retry-After``.  A read is repeated by the screen itself; for a write the person sees the exact words of the server and presses again."""
     try:
         UUID(str(group_id))
     except (TypeError, ValueError, AttributeError):
@@ -376,7 +386,9 @@ async def lesson_access(actor: ExamActor, group_id: str) -> Optional[dict]:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, SUBSTITUTION_CHECK_FAILED) from exc
     code = response.status_code
     if code == status.HTTP_404_NOT_FOUND:
-        return None
+        if _cabinet_code(response) == "GROUP_NOT_FOUND":
+            return None
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, SUBSTITUTION_CHECK_FAILED)
     if code == status.HTTP_401_UNAUTHORIZED:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Требуется аутентификация")
     if code == status.HTTP_403_FORBIDDEN:
@@ -389,8 +401,13 @@ async def lesson_access(actor: ExamActor, group_id: str) -> Optional[dict]:
         data = response.json()
     except ValueError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, SUBSTITUTION_CHECK_FAILED) from exc
-    if not isinstance(data, dict) or str(data.get("org_id") or actor.org_id) != actor.org_id or not data.get("substitution"):
+    if not isinstance(data, dict):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, SUBSTITUTION_CHECK_FAILED)
+    if str(data.get("org_id") or actor.org_id) != actor.org_id or not data.get("substitution"):
         return None
+    lessons = data.get("lessons")
+    if not isinstance(lessons, list) or not all(isinstance(item, dict) for item in lessons):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, SUBSTITUTION_CHECK_FAILED)
     return data
 
 
@@ -424,7 +441,7 @@ async def teacher_group_ids(actor: ExamActor) -> set[str]:
     return {str(row["id"]) for row in rows if isinstance(row, dict) and row.get("id")}
 
 
-SUBSTITUTE_PAST_DAYS = 7  # the days back the LIBRARY still lists the lesson of a substitute (``substitutions/mine``); the board uses ``lesson-scope``
+SUBSTITUTE_PAST_DAYS = 7  # the days back an older cabinet (no ``lesson-scope`` yet: 404) is asked for the lessons of a substitute (``substitutions/mine``)
 _SCOPE_FALLBACK_LOG_EVERY = 60.0
 _last_scope_fallback_log: Optional[float] = None
 
@@ -437,51 +454,44 @@ def _lessons_by_group(items: object, group_key: str = "groupId") -> dict[str, se
     return lessons
 
 
-async def assigned_substitution_lessons(actor: ExamActor, *, strict: bool = False) -> dict[str, set]:
-    """ONE call: ``{group_id: {(lesson_id, lesson_date)}}`` of the lessons the actor is the SUBSTITUTE in.
+async def assigned_substitution_lessons(actor: ExamActor) -> dict[str, set]:
+    """ONE call: ``{group_id: {(lesson_id, lesson_date)}}`` of the lessons the actor is the SUBSTITUTE in (the live board AND the library of a teacher).
 
-    The library (not ``strict``): ``GET /org/substitutions/mine?past_days=7`` -> ``assignedToMe`` (an auth-service that does not know ``past_days`` answers from today:
-    the older lessons are then missing, nothing else changes).  Best effort: if it fails, the substitute lessons simply are not listed (and a line is logged); the
-    teacher's own library is never refused because of it.
+    ``GET /org/substitutions/lesson-scope`` -> ``lessons``: ALL the actor's standing assignments by the rule of auth-service's ``lesson-access`` (the window of the centre, no
+    ``+30 days`` cut, archived groups too), so the screens show the cards the lesson page opens.  An auth-service that does not have it yet (404, mid roll-out) is asked
+    ``GET /org/substitutions/mine?past_days=7`` -> ``assignedToMe`` as before (one WARNING line a minute).  401 / 403 is passed on.
 
-    ``strict`` (the live board, R1-B 11.1): ``GET /org/substitutions/lesson-scope`` -> ``lessons`` - ALL the actor's standing assignments by the rule of auth-service's
-    ``lesson-access`` (the window of the centre, no ``+30 days`` cut, archived groups too), so the board shows the cards the lesson page opens.  An auth-service
-    that does not have it yet (404, mid roll-out) is asked ``mine`` as before (one WARNING line a minute).  401 / 403 is passed on; any other failure is a 503.
+    ALGO-72 Э2-1: strict everywhere - any other failure (transport, time-out, not 200, not JSON, JSON of the wrong shape) is a 503 «Не удалось проверить доступ к урокам
+    замены. Повторите попытку.»: a substitute is never given a quietly shorter library or board.  Э2-7 (deliberate): no ``Retry-After`` on this 503 from here (a read is
+    repeated by the screen itself); the board adds its own.
     """
     global _last_scope_fallback_log
+    failed = HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Не удалось проверить доступ к урокам замены. Повторите попытку.")
     base = f"{get_settings().auth_service_url.rstrip('/')}/api/v1/auth/org/substitutions"
     try:
         async with pooled_client(timeout=5.0) as client:
-            if strict:
-                response = await client.get(f"{base}/lesson-scope", headers=dict(actor.auth_headers))
-                if response.status_code == status.HTTP_404_NOT_FOUND:
-                    now = time.monotonic()
-                    if _last_scope_fallback_log is None or now - _last_scope_fallback_log >= _SCOPE_FALLBACK_LOG_EVERY:
-                        _last_scope_fallback_log = now
-                        log.warning("auth-service has no substitutions/lesson-scope yet: the board falls back to substitutions/mine")
-                    response = None
-                elif (refusal := _refused(response)) is not None:
-                    raise refusal
-            else:
-                response = None
-            if response is None:
+            response = await client.get(f"{base}/lesson-scope", headers=dict(actor.auth_headers))
+            scope = True
+            if response.status_code == status.HTTP_404_NOT_FOUND:
+                now = time.monotonic()
+                if _last_scope_fallback_log is None or now - _last_scope_fallback_log >= _SCOPE_FALLBACK_LOG_EVERY:
+                    _last_scope_fallback_log = now
+                    log.warning("auth-service has no substitutions/lesson-scope yet: the lessons of a substitute are asked from substitutions/mine")
                 response = await client.get(f"{base}/mine", params={"past_days": SUBSTITUTE_PAST_DAYS}, headers=dict(actor.auth_headers))
                 scope = False
-            else:
-                scope = True
-        if strict and (refusal := _refused(response)) is not None:
+        if (refusal := _refused(response)) is not None:
             raise refusal
         if response.status_code != 200:
             raise ValueError(f"HTTP {response.status_code}")
         body = response.json()
-        return _lessons_by_group(body.get("lessons" if scope else "assignedToMe") or [])
+        items = body.get("lessons" if scope else "assignedToMe")
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            raise ValueError("the list of lessons is of the wrong shape")
+        return _lessons_by_group(items)
     except HTTPException:
         raise
     except (httpx.HTTPError, ValueError, AttributeError) as exc:
-        if strict:
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Не удалось проверить доступ к урокам замены. Повторите попытку.") from exc
-        log.warning("substitute lessons of user %s are not listed in the library: %s", actor.user_id, type(exc).__name__)
-        return {}
+        raise failed from exc
 
 
 async def substitute_lessons(actor: ExamActor, group_id: str) -> Optional[set]:

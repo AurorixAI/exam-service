@@ -689,86 +689,6 @@ def _await(awaitable, db: Optional[Session] = None):
     return anyio.from_thread.run(_run_awaitable, awaitable)
 
 
-async def _group_access_batch(actor: ExamActor, group_ids: list[str]) -> dict:
-    """One concurrent round of group lookups (a few at a time): {group_id: group dict | the exception it raised}."""
-    gate = asyncio.Semaphore(8)
-
-    async def one(group_id: str):
-        async with gate:
-            return await core_auth.require_group_access(actor, group_id)
-
-    results = await asyncio.gather(*(one(group_id) for group_id in group_ids), return_exceptions=True)
-    return dict(zip(group_ids, results))
-
-
-async def _substitute_lessons_batch(actor: ExamActor, group_ids: list[str]) -> dict:
-    """{group_id: {(lesson_id, lesson_date)} | None}: auth-service's lesson-access of several groups at once, a few at a time."""
-    gate = asyncio.Semaphore(8)
-
-    async def one(group_id: str):
-        async with gate:
-            return await core_auth.substitute_lessons(actor, group_id)
-
-    # ALGO-72 А14: a failed lookup (cabinet down / 5xx / 401 / foreign 403) is an error of the whole area, not a quietly missing card.  Every lookup is awaited first
-    # (none is left running behind the error); the error of the first failed group (in the order asked) is the one raised.
-    results = await asyncio.gather(*(one(group_id) for group_id in group_ids), return_exceptions=True)
-    for result in results:
-        if isinstance(result, BaseException):
-            raise result
-    return dict(zip(group_ids, results))
-
-
-def _exam_access_decisions(db: Session, exams: list, actor: ExamActor) -> dict[str, bool]:
-    """{exam id: may this actor see it} for a LIST of exams, with ONE concurrent round of group lookups.
-
-    Same rule as ``require_exam_access`` per exam (a refusal 403/404 hides the exam, anything else is raised), but the
-    distinct groups are asked about together, after the read transaction was ended, not one after another with the
-    pooled connection held.
-    """
-    decisions: dict[str, bool] = {}
-    by_group: dict[str, list[str]] = {}
-    for exam in exams:
-        try:
-            group_id = exam_access_group(exam, actor)
-        except HTTPException as exc:
-            if exc.status_code not in {403, 404}:
-                raise
-            decisions[exam.id] = False
-            continue
-        if group_id is None:
-            decisions[exam.id] = True
-        else:
-            by_group.setdefault(group_id, []).append(exam.id)
-    if by_group:
-        outcomes = _await(_group_access_batch(actor, list(by_group)), db)
-        by_id = {exam.id: exam for exam in exams}
-        refused: dict[str, bool] = {}
-        for group_id, outcome in outcomes.items():
-            if isinstance(outcome, HTTPException):
-                if outcome.status_code not in {403, 404}:
-                    raise outcome
-                refused[group_id] = outcome.status_code == 403
-            elif isinstance(outcome, BaseException):
-                raise outcome
-        # LOGIC-B2 (D-1): a substitute is refused on the group but may see the exam of the lesson he substitutes in.  Ask auth-service only for the refused
-        # groups that hold at least one exam bound to a lesson, all at once (bounded), not one 5 s call after another.
-        to_check = [
-            group_id for group_id, forbidden in refused.items()
-            if forbidden and actor.role == "teacher" and any(core_auth.exam_lesson_key(by_id.get(exam_id)) for exam_id in by_group[group_id])
-        ]
-        substituted = _await(_substitute_lessons_batch(actor, to_check), db) if to_check else {}
-        for group_id in outcomes:
-            allowed = group_id not in refused
-            lessons = substituted.get(group_id)
-            for exam_id in by_group[group_id]:
-                if not allowed and lessons:
-                    key = core_auth.exam_lesson_key(by_id.get(exam_id))
-                    decisions[exam_id] = bool(key and key in lessons)
-                else:
-                    decisions[exam_id] = allowed
-    return decisions
-
-
 def _get_exam_for_actor(db: Session, exam_id: str, actor: ExamActor, op: Optional[str] = None) -> GeneratedExam:
     """``op`` names the operation for the substitute allow-list (``core.auth.SUBSTITUTE_EXAM_OPS``); a route that does not name one is closed to a substitute."""
     exam = ExamRepository(db).get_by_id(exam_id)
@@ -2793,7 +2713,7 @@ def _submitted_counts(db: Session, exam_ids: list[str]) -> dict[str, int]:
     return {exam_id: count for exam_id, count in rows}
 
 
-def _teacher_visibility_clause(db: Session, actor: ExamActor, request: Optional[Request] = None, *, strict: bool = False):
+def _teacher_visibility_clause(db: Session, actor: ExamActor, request: Optional[Request] = None):
     """EX-01: what a non-admin may see, as a condition of the SQL query itself - so that the page limit counts only visible exams.
 
     The rule is the one of ``require_exam_access`` (``core.auth.exam_access_group``): an unassigned library template belongs to
@@ -2801,16 +2721,13 @@ def _teacher_visibility_clause(db: Session, actor: ExamActor, request: Optional[
 
     Two auth-service calls per request, however many groups the centre has (R3: it used to be one per group of the centre,
     plus a lesson lookup for each foreign one): the groups he teaches, and his substitute lessons.  Both are kept on the request,
-    so a second use of the clause (count, page) does not ask again.  Unavailable group list = 503 (never a silently shorter
-    library); a failing substitute list only leaves the substitute lessons out (logged).  ``strict`` (the live board, R1-B): a failing substitute
-    list is a 503 too - the board must not lose a card because a helper query failed.
+    so a second use of the clause (count, page) does not ask again.  An unavailable (or unclear) group list or substitute list is a 503 (ALGO-72 Э2-1: never a silently
+    shorter library or board - the library of a substitute must not lose the exam of his lesson because a helper query failed).
     """
     scope = getattr(getattr(request, "state", None), "library_scope", None)
     if scope is None:
         groups = _await(core_auth.teacher_group_ids(actor), db)
-        substituted = _await(
-            core_auth.assigned_substitution_lessons(actor, strict=True) if strict else core_auth.assigned_substitution_lessons(actor), db
-        )
+        substituted = _await(core_auth.assigned_substitution_lessons(actor), db)
         scope = (groups, substituted)
         if request is not None:
             request.state.library_scope = scope
@@ -3175,7 +3092,7 @@ def get_live_exam_dashboard_summary(
         # R1-B: the teacher's scope (his groups + his substitute lessons: two calls, whatever the number of groups) is a condition of the query, so the
         # limit of 100 counts HIS exams and no whole-group page is asked for.  A failing scope query is a 503, never a shorter board.
         try:
-            query = query.filter(_teacher_visibility_clause(db, actor, strict=True))
+            query = query.filter(_teacher_visibility_clause(db, actor))
         except HTTPException as exc:
             if exc.status_code != status.HTTP_503_SERVICE_UNAVAILABLE:
                 raise
@@ -3204,14 +3121,9 @@ def get_live_exam_dashboard_summary(
             continue
         eligible.append(exam)
 
-    # The administrator: one concurrent round of group lookups (none are needed - he sees every group).  A teacher's exams were already chosen by
-    # the scope in the query above: every card of ``eligible`` is his, and the side writes below happen only for them.
-    decisions = _exam_access_decisions(db, eligible, actor) if actor.is_org_admin else {exam.id: True for exam in eligible}
-
+    # The administrator sees every exam of the centre; a teacher's exams were already chosen by the scope in the query above: every card of ``eligible`` is
+    # visible to the actor, and the side writes below happen only for them.
     for exam in eligible:
-        if not decisions[exam.id]:
-            continue
-
         _check_and_auto_close_exam(db, exam)
         if exam.status not in {"lobby", "print_ready", "active", "closed"}:
             continue

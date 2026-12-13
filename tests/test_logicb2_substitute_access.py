@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
-from fastapi.concurrency import run_in_threadpool
 
 from src.api import router as router_module
 from src.core import auth as core_auth
@@ -54,7 +53,7 @@ def test_a_teacher_without_a_substitution_gets_403(monkeypatch):
 
 
 def test_lesson_access_fails_closed(monkeypatch):
-    """[D-1] ``lesson_access`` is a clear 200 for a substitution of this centre; 403 NOT_LESSON_TEACHER, 404, another centre, a non-substitution answer = ``None``; unclear = an error."""
+    """[D-1] ``lesson_access`` is a clear 200 for a substitution of this centre; 403 NOT_LESSON_TEACHER, 404 GROUP_NOT_FOUND, another centre, a non-substitution answer = ``None``; unclear = an error."""
     class Resp:
         def __init__(self, code, body):
             self.status_code, self._body = code, body
@@ -78,15 +77,15 @@ def test_lesson_access_fails_closed(monkeypatch):
     import httpx
 
     actor = make_actor("teacher")
-    # ALGO-72 А14 + В3: «no» = 200 for another centre / non-substitution, 403 NOT_LESSON_TEACHER, 404 (None); «do not know» (403 of another code or none, transport error) is
+    # ALGO-72 А14 + В3: «no» = 200 for another centre / non-substitution, 403 NOT_LESSON_TEACHER, 404 GROUP_NOT_FOUND (None); «do not know» (403 of another code or none, transport error) is
     # no longer a quiet «no» - it is an error (the full table: tests/test_algo72_a_staff_and_substitution.py).
     not_teacher = {"detail": {"code": "NOT_LESSON_TEACHER"}}
-    for answer, expected in ((Resp(200, dict(ACCESS)), True), (Resp(403, not_teacher), False), (Resp(404, {}), False),
+    for answer, expected in ((Resp(200, dict(ACCESS)), True), (Resp(403, not_teacher), False), (Resp(404, {"detail": {"code": "GROUP_NOT_FOUND"}}), False),
                              (Resp(200, {**ACCESS, "org_id": "OTHER"}), False), (Resp(200, {**ACCESS, "substitution": False}), False)):
         monkeypatch.setattr(core_auth.httpx, "AsyncClient", client_for(answer))
         got = asyncio.run(core_auth.lesson_access(actor, GROUP))
         assert (got is not None) is expected, answer
-    for answer, code in ((Resp(403, {}), 403), (httpx.ConnectError("down"), 503)):
+    for answer, code in ((Resp(403, {}), 403), (httpx.ConnectError("down"), 503), (Resp(404, {}), 503), (Resp(200, ["x"]), 503)):   # Э2-3 / Э2-4
         monkeypatch.setattr(core_auth.httpx, "AsyncClient", client_for(answer))
         with pytest.raises(HTTPException) as caught:
             asyncio.run(core_auth.lesson_access(actor, GROUP))
@@ -94,13 +93,7 @@ def test_lesson_access_fails_closed(monkeypatch):
     assert asyncio.run(core_auth.lesson_access(actor, "GRP_not_a_uuid")) is None
 
 
-def test_a_list_of_exams_shows_the_substitute_only_the_exam_of_his_lesson(db, monkeypatch):
-    """[D-1] The library list: the exam of the substituted lesson is visible, the others of the group are not."""
-    _refuse(monkeypatch)
-    monkeypatch.setattr(core_auth, "lesson_access", AsyncMock(return_value=dict(ACCESS)))
-    exams = [_exam("E1"), _exam("E2", lesson="lesson-l2", date="2026-10-28"), _exam("E3", date="2026-11-02")]
-    decisions = asyncio.run(run_in_threadpool(router_module._exam_access_decisions, db, exams, make_actor("teacher")))
-    assert decisions == {"E1": True, "E2": False, "E3": False}
+# ``test_a_list_of_exams_shows_the_substitute_only_the_exam_of_his_lesson`` (the dead list reader) moved to tests/test_algo72_e2_http.py, through ``GET /exams`` (ALGO-72 Э2-2).
 
 
 def test_the_start_gate_of_a_lesson_exam_is_open_to_the_substitute_of_that_lesson(monkeypatch):

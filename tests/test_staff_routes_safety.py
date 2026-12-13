@@ -226,51 +226,8 @@ def test_a_bridged_call_with_pending_changes_is_refused_in_the_testing_profile(d
     db.refresh(exam)
 
 
-def test_the_group_lookups_of_a_list_are_one_concurrent_round_per_distinct_group(db, monkeypatch):
-    seen = []
-
-    async def lookup(actor, group_id):
-        seen.append(group_id)
-        await asyncio.sleep(0.3)
-        if group_id == "gone":
-            raise HTTPException(404, "Группа не найдена")
-        if group_id == "other-teacher":
-            raise HTTPException(403, "Нет доступа к этой группе")
-        return {"id": group_id}
-
-    monkeypatch.setattr(core_auth, "require_group_access", lookup)
-    exams = [
-        _exam("E1", "g-a"), _exam("E2", "g-a"), _exam("E3", "g-b"), _exam("E4", "gone"), _exam("E5", "other-teacher"),
-        _exam("E6", None),  # a library template of the actor: no lookup at all
-    ]
-    actor = make_actor("teacher")
-    started = time.monotonic()
-    decisions = asyncio.run(run_in_threadpool(router_module._exam_access_decisions, db, exams, actor))
-    took = time.monotonic() - started
-    assert sorted(seen) == ["g-a", "g-b", "gone", "other-teacher"]  # once per DISTINCT group
-    assert took < 0.9  # concurrently: 4 sequential lookups would take 1.2 s
-    assert decisions == {"E1": True, "E2": True, "E3": True, "E4": False, "E5": False, "E6": True}
-
-
-def test_a_failing_auth_service_is_not_hidden_as_a_missing_group(db, monkeypatch):
-    async def lookup(actor, group_id):
-        raise HTTPException(503, "Не удалось проверить доступ к группе")
-
-    monkeypatch.setattr(core_auth, "require_group_access", lookup)
-    with pytest.raises(HTTPException) as caught:
-        asyncio.run(run_in_threadpool(router_module._exam_access_decisions, db, [_exam("E1", "g-a")], make_actor("teacher")))
-    assert caught.value.status_code == 503
-
-
-def test_an_admin_and_a_foreign_exam_need_no_group_lookup(db, monkeypatch):
-    async def lookup(actor, group_id):  # pragma: no cover - must not be reached
-        raise AssertionError("no lookup expected")
-
-    monkeypatch.setattr(core_auth, "require_group_access", lookup)
-    foreign = GeneratedExam(id="X1", org_id="ORG_OTHER", group_id="g-a", created_by="someone", title="x")
-    admin = make_actor("admin")
-    assert asyncio.run(run_in_threadpool(router_module._exam_access_decisions, db, [_exam("E1", "g-a")], admin)) == {"E1": True}
-    assert asyncio.run(run_in_threadpool(router_module._exam_access_decisions, db, [foreign], make_actor("teacher"))) == {"X1": False}
+# The three tests of the dead list reader (``_exam_access_decisions``: one concurrent round per distinct group; a failing auth-service is not a missing group; an admin and a
+# foreign exam need no lookup) are in tests/test_algo72_e2_http.py (ALGO-72 Э2-2), through ``GET /exams``.
 
 
 # ── the dynamic form of the main rule ─────────────────────────────────────────────────────────────────────────
@@ -288,7 +245,7 @@ def test_no_database_statement_ever_runs_on_the_event_loop_thread(client, db, st
     async def my_groups(actor):
         return {TEST_GROUP_ID}
 
-    async def no_substitution(actor, strict=False):  # the live board asks strictly (R1-B), the library as before
+    async def no_substitution(actor):  # ALGO-72 Э2-1: the live board and the library ask alike (strict)
         return {}
 
     monkeypatch.setattr(core_auth, "teacher_group_ids", my_groups)             # the library and the live board ask auth for his groups (2 list calls), not per exam

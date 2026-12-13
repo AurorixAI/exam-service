@@ -158,13 +158,6 @@ def test_the_group_teacher_and_the_manager_keep_their_rights(client, db, lesson_
     assert client.get(f"{API}/exams/{lesson_exam.id}/analytics").status_code != 403
 
 
-def test_a_list_still_shows_the_substitute_only_his_lesson_exam(db, lesson_exam):
-    from fastapi.concurrency import run_in_threadpool
-
-    decisions = asyncio.run(run_in_threadpool(router_module._exam_access_decisions, db, [lesson_exam], make_actor("teacher")))
-    assert decisions == {lesson_exam.id: True}
-
-
 def test_open_lobby_of_a_substitute_is_for_the_lesson_the_exam_is_bound_to(monkeypatch):
     """[open-lobby] the real lookup lets the substitute through for the exam's own (future) lesson only; a different lesson of the group stays 403."""
     from tests.test_logicb2_substitute_access import ACCESS, GROUP, _refuse
@@ -205,52 +198,5 @@ def test_open_lobby_of_a_substitute_is_for_the_lesson_the_exam_is_bound_to(monke
 
 
 # ── M4: the list does not call auth-service once per refused group ────────────────────────────────────────────────────────────
-def _count_lookups(monkeypatch, *, forbidden):
-    calls = {"group": 0, "lesson_access": 0, "peak": 0, "now": 0}
-
-    async def group(actor, group_id):
-        calls["group"] += 1
-        raise HTTPException(403 if group_id in forbidden else 404, "x")
-
-    async def substitute_lessons(actor, group_id):
-        calls["lesson_access"] += 1
-        calls["now"] += 1
-        calls["peak"] = max(calls["peak"], calls["now"])
-        await asyncio.sleep(0.02)
-        calls["now"] -= 1
-        return {("lsn", "2026-10-26")}
-
-    monkeypatch.setattr(core_auth, "require_group_access", group)
-    monkeypatch.setattr(core_auth, "substitute_lessons", substitute_lessons)
-    return calls
-
-
-def _exams(n, *, bound):
-    from src.models.exam_models import GeneratedExam
-
-    return [GeneratedExam(id=f"E{i}", org_id="ORG_TEST01", group_id=f"00000000-0000-0000-0000-{i:012d}", created_by="other", title="x",
-                          scheduled_lesson_id="lsn" if bound else None, scheduled_lesson_date="2026-10-26" if bound else None) for i in range(n)]
-
-
-def test_no_substitution_lookup_when_no_exam_has_a_lesson_key(db, monkeypatch):
-    from fastapi.concurrency import run_in_threadpool
-
-    exams = _exams(6, bound=False)
-    calls = _count_lookups(monkeypatch, forbidden={e.group_id for e in exams})
-    decisions = asyncio.run(run_in_threadpool(router_module._exam_access_decisions, db, exams, make_actor("teacher")))
-    assert calls["lesson_access"] == 0 and calls["group"] == 6
-    assert not any(decisions.values())
-
-
-def test_substitution_lookups_run_together_and_only_for_groups_with_a_bound_exam(db, monkeypatch):
-    from fastapi.concurrency import run_in_threadpool
-
-    bound, unbound = _exams(12, bound=True), _exams(4, bound=False)
-    for i, e in enumerate(unbound):
-        e.id, e.group_id = f"U{i}", f"11111111-0000-0000-0000-{i:012d}"
-    exams = bound + unbound
-    calls = _count_lookups(monkeypatch, forbidden={e.group_id for e in exams})
-    decisions = asyncio.run(run_in_threadpool(router_module._exam_access_decisions, db, exams, make_actor("teacher")))
-    assert calls["lesson_access"] == 12                                  # not the 4 groups without a lesson key; not a 404 group
-    assert 1 < calls["peak"] <= 8                                        # concurrent, bounded by the semaphore
-    assert all(decisions[e.id] for e in bound) and not any(decisions[e.id] for e in unbound)
+# The three tests of the dead list reader (no lookup for exams without a lesson key; lookups concurrent and only for groups with a bound exam) moved to
+# tests/test_algo72_e2_http.py (ALGO-72 Э2-2): the library ``GET /exams`` asks the cabinet twice (his groups, his substitute lessons) and never ``lesson-access``.
