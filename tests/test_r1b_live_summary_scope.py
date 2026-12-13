@@ -96,7 +96,7 @@ class FakeAuth:
             group = path.split("/")[-2]
             lessons = self.lesson_access_rule(user, group)
             if not lessons:
-                return httpx.Response(403)
+                return httpx.Response(403, json={"detail": {"code": "NOT_LESSON_TEACHER", "message": "В этой группе у вас нет замены"}})   # as the cabinet answers
             return httpx.Response(200, json={"org_id": TEST_ORG_ID, "id": group, "substitution": True,
                                              "lessons": [{"lessonId": lesson, "lessonDate": ldate(ago)} for (_g, lesson, ago) in lessons]})
         group = path.rsplit("/", 1)[-1]

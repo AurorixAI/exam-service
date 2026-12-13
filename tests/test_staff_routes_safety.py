@@ -46,6 +46,7 @@ from tests.conftest import (
 )
 
 API = "/api/v1"
+CREDENTIALS = {"authorization": "Bearer test-token"}  # ALGO-72 А13: a request without credentials is 401 before it takes a place
 
 
 def _exam(exam_id, group_id, *, created_by=TEST_USER_ID):
@@ -102,7 +103,7 @@ def test_staff_requests_beyond_the_slots_are_refused_at_once_with_503_and_retry_
     async def scenario():
         gate["event"] = asyncio.Event()
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://t") as http:
+        async with httpx.AsyncClient(transport=transport, base_url="http://t", headers=CREDENTIALS) as http:
             running = [asyncio.create_task(http.get("/hold")) for _ in range(2)]
             await asyncio.sleep(0.1)  # both hold a slot
             started = time.monotonic()
@@ -134,7 +135,7 @@ def test_a_flood_of_reads_cannot_keep_a_write_out(monkeypatch):
     async def scenario():
         gate["event"] = asyncio.Event()
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://t") as http:
+        async with httpx.AsyncClient(transport=transport, base_url="http://t", headers=CREDENTIALS) as http:
             reader = asyncio.create_task(http.get("/hold"))  # holds the one slot reads may use
             await asyncio.sleep(0.1)
             second_read = await http.get("/hold")
@@ -154,7 +155,7 @@ def test_a_staff_slot_is_given_back_when_the_route_fails(monkeypatch):
 
     async def scenario():
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
-        async with httpx.AsyncClient(transport=transport, base_url="http://t") as http:
+        async with httpx.AsyncClient(transport=transport, base_url="http://t", headers=CREDENTIALS) as http:
             first = await http.get("/boom")
             second = await http.get("/boom")
         return first, second
@@ -494,7 +495,7 @@ def test_long_staff_calls_have_their_own_small_cap_and_hold_no_staff_slot(monkey
     async def scenario():
         gate["event"] = asyncio.Event()
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://t") as http:
+        async with httpx.AsyncClient(transport=transport, base_url="http://t", headers=CREDENTIALS) as http:
             first = asyncio.create_task(http.get("/heavy"))
             await asyncio.sleep(0.1)
             in_use = (core_auth.heavy_slots().in_use, core_auth.staff_slots().in_use)
