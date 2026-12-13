@@ -54,7 +54,7 @@ def test_a_teacher_without_a_substitution_gets_403(monkeypatch):
 
 
 def test_lesson_access_fails_closed(monkeypatch):
-    """[D-1] ``lesson_access`` is a clear 200 for a substitution of this centre; a 403, a transport error, another centre, a non-substitution answer = ``None``."""
+    """[D-1] ``lesson_access`` is a clear 200 for a substitution of this centre; 403 NOT_LESSON_TEACHER, 404, another centre, a non-substitution answer = ``None``; unclear = an error."""
     class Resp:
         def __init__(self, code, body):
             self.status_code, self._body = code, body
@@ -78,11 +78,19 @@ def test_lesson_access_fails_closed(monkeypatch):
     import httpx
 
     actor = make_actor("teacher")
-    for answer, expected in ((Resp(200, dict(ACCESS)), True), (Resp(403, {}), False), (httpx.ConnectError("down"), False),
+    # ALGO-72 А14 + В3: «no» = 200 for another centre / non-substitution, 403 NOT_LESSON_TEACHER, 404 (None); «do not know» (403 of another code or none, transport error) is
+    # no longer a quiet «no» - it is an error (the full table: tests/test_algo72_a_staff_and_substitution.py).
+    not_teacher = {"detail": {"code": "NOT_LESSON_TEACHER"}}
+    for answer, expected in ((Resp(200, dict(ACCESS)), True), (Resp(403, not_teacher), False), (Resp(404, {}), False),
                              (Resp(200, {**ACCESS, "org_id": "OTHER"}), False), (Resp(200, {**ACCESS, "substitution": False}), False)):
         monkeypatch.setattr(core_auth.httpx, "AsyncClient", client_for(answer))
         got = asyncio.run(core_auth.lesson_access(actor, GROUP))
         assert (got is not None) is expected, answer
+    for answer, code in ((Resp(403, {}), 403), (httpx.ConnectError("down"), 503)):
+        monkeypatch.setattr(core_auth.httpx, "AsyncClient", client_for(answer))
+        with pytest.raises(HTTPException) as caught:
+            asyncio.run(core_auth.lesson_access(actor, GROUP))
+        assert caught.value.status_code == code, answer
     assert asyncio.run(core_auth.lesson_access(actor, "GRP_not_a_uuid")) is None
 
 
