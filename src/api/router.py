@@ -2719,16 +2719,14 @@ def _teacher_visibility_clause(db: Session, actor: ExamActor, request: Optional[
     The rule is the one of ``require_exam_access`` (``core.auth.exam_access_group``): an unassigned library template belongs to
     its author; an exam of a group belongs to whoever TEACHES that group, or substitutes in the lesson it is bound to.
 
-    Two auth-service calls per request, however many groups the centre has (R3: it used to be one per group of the centre,
+    Two auth-service calls per request (at once, not one after the other), however many groups the centre has (R3: it used to be one per group of the centre,
     plus a lesson lookup for each foreign one): the groups he teaches, and his substitute lessons.  Both are kept on the request,
     so a second use of the clause (count, page) does not ask again.  An unavailable (or unclear) group list or substitute list is a 503 (ALGO-72 Э2-1: never a silently
     shorter library or board - the library of a substitute must not lose the exam of his lesson because a helper query failed).
     """
     scope = getattr(getattr(request, "state", None), "library_scope", None)
     if scope is None:
-        groups = _await(core_auth.teacher_group_ids(actor), db)
-        substituted = _await(core_auth.assigned_substitution_lessons(actor), db)
-        scope = (groups, substituted)
+        scope = _await(core_auth.library_scope(actor), db)
         if request is not None:
             request.state.library_scope = scope
     groups, substituted = scope

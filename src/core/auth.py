@@ -7,6 +7,7 @@ service and makes token revocation / role changes take effect immediately.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
@@ -444,6 +445,7 @@ async def teacher_group_ids(actor: ExamActor) -> set[str]:
 SUBSTITUTE_PAST_DAYS = 7  # the days back an older cabinet (no ``lesson-scope`` yet: 404) is asked for the lessons of a substitute (``substitutions/mine``)
 _SCOPE_FALLBACK_LOG_EVERY = 60.0
 _last_scope_fallback_log: Optional[float] = None
+_last_substitution_check_log: Optional[float] = None
 
 
 def _lessons_by_group(items: object, group_key: str = "groupId") -> dict[str, set]:
@@ -465,7 +467,7 @@ async def assigned_substitution_lessons(actor: ExamActor) -> dict[str, set]:
     замены. Повторите попытку.»: a substitute is never given a quietly shorter library or board.  Э2-7 (deliberate): no ``Retry-After`` on this 503 from here (a read is
     repeated by the screen itself); the board adds its own.
     """
-    global _last_scope_fallback_log
+    global _last_scope_fallback_log, _last_substitution_check_log
     failed = HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Не удалось проверить доступ к урокам замены. Повторите попытку.")
     base = f"{get_settings().auth_service_url.rstrip('/')}/api/v1/auth/org/substitutions"
     try:
@@ -491,7 +493,33 @@ async def assigned_substitution_lessons(actor: ExamActor) -> dict[str, set]:
     except HTTPException:
         raise
     except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        now = time.monotonic()
+        if _last_substitution_check_log is None or now - _last_substitution_check_log >= _SCOPE_FALLBACK_LOG_EVERY:  # one line a minute, no personal data
+            _last_substitution_check_log = now
+            log.warning("auth-service: the check of the lessons of a substitute failed (%s): 503 to the client", type(exc).__name__)
         raise failed from exc
+
+
+async def library_scope(actor: ExamActor) -> tuple[set[str], dict[str, set]]:
+    """The two questions of the library / board scope, asked AT ONCE (each is up to 5 s): ``(groups he teaches, lessons he substitutes in)``.
+
+    Same outcome as asking one after the other: any failure of either is its own refusal (503 with its words; 401 / 403 as they are), and if both fail it is the refusal of the group
+    list.  Nothing is left running after a refusal: the other request is cancelled (the group list failed) or has already ended (it is awaited before the answer).
+    """
+    groups_task = asyncio.ensure_future(teacher_group_ids(actor))
+    lessons_task = asyncio.ensure_future(assigned_substitution_lessons(actor))
+    try:
+        try:
+            groups = await groups_task
+        except BaseException:
+            lessons_task.cancel()
+            raise
+        return groups, await lessons_task
+    finally:
+        for task in (groups_task, lessons_task):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(groups_task, lessons_task, return_exceptions=True)
 
 
 async def substitute_lessons(actor: ExamActor, group_id: str) -> Optional[set]:

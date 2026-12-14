@@ -246,7 +246,7 @@ def test_ordinary_teacher_on_the_exam_of_a_foreign_lesson_is_403_with_the_group_
     assert response.status_code == 403 and response.json()["detail"] == "Нет доступа к этой группе"
 
 
-def test_cabinet_403_with_another_code_is_passed_on_with_its_own_words(client, db, refuse_group, monkeypatch):
+def test_cabinet_403_with_another_code_is_answered_with_the_exam_service_words_not_the_cabinet_code(client, db, refuse_group, monkeypatch):
     Cabinet(monkeypatch, access=Resp(403, {"detail": {"code": "MONEY_RIGHT_REQUIRED"}}))
     exam = _foreign_lesson_exam(db)
     response = client.get(f"{API}/exams/{exam.id}")
