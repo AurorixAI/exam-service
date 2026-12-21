@@ -18,10 +18,11 @@ import httpx
 import sqlalchemy
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from prometheus_fastapi_instrumentator import Instrumentator
 
-from src.core import business_clock
+from src.core import algo_message, business_clock
 from src.core.config import get_settings
 from src.core.exceptions import ExamServiceError
 from src.core.http_pool import close_pools
@@ -237,17 +238,26 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Algo-Message"],  # UZ-P0 С10
     )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error_handler(req: Request, exc: StarletteHTTPException):
+        """The framework's own answer (``{"detail": ...}``, no body for 204 / 304) plus ``X-Algo-Message: 1`` when the text is ours (UZ-P0 С10)."""
+        headers = algo_message.with_mark(getattr(exc, "headers", None), exc.detail)
+        if exc.status_code in {204, 304}:
+            return Response(status_code=exc.status_code, headers=headers)
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=headers)
 
     @app.exception_handler(CodedHTTPException)
     async def coded_http_error_handler(req: Request, exc: CodedHTTPException):
         return JSONResponse(
-            status_code=exc.status_code, content={"detail": exc.detail, "code": exc.code}, headers=getattr(exc, "headers", None)
+            status_code=exc.status_code, content={"detail": exc.detail, "code": exc.code}, headers=algo_message.with_mark(getattr(exc, "headers", None), exc.detail)
         )
 
     @app.exception_handler(ExamServiceError)
     async def exam_error_handler(req: Request, exc: ExamServiceError):
-        return JSONResponse(status_code=400, content={"detail": str(exc)})
+        return JSONResponse(status_code=400, content={"detail": str(exc)}, headers=algo_message.with_mark(None, str(exc)))
 
     @app.exception_handler(sqlalchemy.exc.DBAPIError)
     @app.exception_handler(sqlalchemy.exc.TimeoutError)
@@ -257,7 +267,7 @@ def create_app() -> FastAPI:
         if message is None:
             raise exc
         log.warning("transient database failure on %s %s: %s", req.method, req.url.path, type(exc).__name__)
-        return JSONResponse(status_code=503, content={"detail": message}, headers={"Retry-After": "2"})
+        return JSONResponse(status_code=503, content={"detail": message}, headers=algo_message.with_mark({"Retry-After": "2"}, message))
 
     @app.exception_handler(httpx.HTTPError)
     async def upstream_error_handler(req: Request, exc: httpx.HTTPError):
@@ -269,15 +279,15 @@ def create_app() -> FastAPI:
         response = getattr(exc, "response", None)
         code = response.status_code if response is not None else None
         if code == 404:
-            return JSONResponse(status_code=404, content={"detail": "Не найдено в каталоге задач"})
+            return JSONResponse(status_code=404, content={"detail": "Не найдено в каталоге задач"}, headers=algo_message.with_mark(None, "Не найдено в каталоге задач"))
         if code is not None and code < 500:
             log.error("upstream refused %s %s with HTTP %s", req.method, req.url.path, code)
-            return JSONResponse(status_code=502, content={"detail": "Каталог задач отклонил запрос. Сообщите в поддержку, если ошибка повторяется."})
+            return JSONResponse(status_code=502, content={"detail": "Каталог задач отклонил запрос. Сообщите в поддержку, если ошибка повторяется."}, headers=algo_message.with_mark(None, "Каталог задач отклонил запрос. Сообщите в поддержку, если ошибка повторяется."))
         log.warning("upstream failure on %s %s: %s", req.method, req.url.path, type(exc).__name__)
         return JSONResponse(
             status_code=503,
             content={"detail": "Каталог задач временно недоступен. Повторите попытку через минуту."},
-            headers={"Retry-After": "30"},
+            headers=algo_message.with_mark({"Retry-After": "30"}, "Каталог задач временно недоступен. Повторите попытку через минуту."),
         )
 
     app.include_router(router, prefix="/api/v1")

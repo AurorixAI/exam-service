@@ -40,6 +40,7 @@ from urllib.parse import urlsplit
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from src.core import algo_message
 from src.core.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -222,6 +223,6 @@ class OriginGuardMiddleware:
                     headers.setdefault(name.decode("latin-1").lower(), value.decode("latin-1"))  # the FIRST of a repeated header: the one Starlette's CORS reads too
                 if request_is_foreign(headers, cabinet_origin_allowed):
                     logger.warning("foreign origin refused: %s %s origin=%r", scope.get("method"), path, headers.get("origin"))
-                    await JSONResponse({"detail": BAD_ORIGIN_TEXT, "code": BAD_ORIGIN_CODE}, status_code=403)(scope, receive, send)
+                    await JSONResponse({"detail": BAD_ORIGIN_TEXT, "code": BAD_ORIGIN_CODE}, status_code=403, headers=algo_message.with_mark(None, BAD_ORIGIN_TEXT))(scope, receive, send)
                     return
         await self.app(scope, receive, send)
