@@ -307,22 +307,31 @@ def test_the_template_with_the_longest_constant_text_wins_and_a_value_is_carried
     assert d.find("«А {x}» класс") == "«А {x}»-sinf"  # the value is not looked at, and not formatted
 
 
-def test_a_phrase_that_is_not_in_the_dictionary_is_logged_once_without_its_values(caplog):
+def test_a_phrase_that_is_not_in_the_dictionary_is_logged_once_with_the_route_the_status_and_three_words_and_no_name(caplog):
     layer = uz_answers.UzAnswers(None, uz_answers.Dictionary([{"ru": "Есть", "uz": "Bor"}]))
     caplog.set_level(logging.WARNING, logger="uz_answers")
     for n in range(5):
-        layer._text(f"Ученик Иванов {n} не найден в «Группа 7А»", "/api/v1/exams/*")
-    layer._text("English only", "/x")
+        layer._text(f"Ученик Иванов {n} не найден в «Группа 7А»", ("/api/v1/exams/*", 404))
+    layer._text("English only", ("/x", 400))
     lines = [r.getMessage() for r in caplog.records if "uz_miss" in r.getMessage()]
-    assert len(lines) == 1 and "/api/v1/exams/*" in lines[0] and "7А" not in lines[0] and "Иванов" in lines[0]  # a name outside quotes is not told from the text
-    assert all(len(re.search(r"text='(.*)'", x).group(1)) <= 40 for x in lines)
+    assert len(lines) == 1
+    assert lines[0] == "uz_miss route=/api/v1/exams/* status=404 text='Ученик {} {}'"
+    assert "Иванов" not in lines[0] and "7А" not in lines[0]
+    assert all(len(re.search(r"text='(.*)'", x).group(1).split()) <= 3 for x in lines)
+
+
+def test_the_head_of_a_phrase_for_the_log_is_three_words_at_most_and_a_capitalised_word_after_the_first_is_cut_out():
+    assert uz_answers._skeleton("Сначала завершите активный экзамен или дождитесь") == "Сначала завершите активный"
+    assert uz_answers._skeleton("Ученик «Иванов Иван» 12 раз") == "Ученик {} {}"
+    assert uz_answers._skeleton("Нельзя Иванов Пётр удалить") == "Нельзя {} {}"
+    assert uz_answers._skeleton("Один") == "Один"
 
 
 def test_at_most_200_different_misses_are_remembered(caplog):
     layer = uz_answers.UzAnswers(None, uz_answers.Dictionary([{"ru": "Есть", "uz": "Bor"}]))
     caplog.set_level(logging.WARNING, logger="uz_answers")
     for n in range(300):
-        layer._text("Фраза " + "бвгд"[n // 100] + chr(0x430 + n % 26) + chr(0x430 + n // 26 % 26), "/r")
+        layer._text("Фраза " + "бвгд"[n // 100] + chr(0x430 + n % 26) + chr(0x430 + n // 26 % 26), ("/r", 400))
     assert len([r for r in caplog.records if "uz_miss" in r.getMessage()]) == 200
 
 

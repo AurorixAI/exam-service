@@ -86,8 +86,10 @@ def load_dictionary(path: Optional[Path] = None) -> Dictionary:
 
 
 def _skeleton(text: str) -> str:
-    """The constant part of a phrase for the log: numbers and quoted values cut out, 40 signs."""
-    return _VALUE_SPANS.sub("{}", text)[:40]
+    """The head of a phrase for the log: numbers and quoted values cut out, three words at most, and after the first word a word that begins with a capital letter
+    (a name typed by a person) is cut out too."""
+    words = _VALUE_SPANS.sub("{}", text).split()[:3]
+    return " ".join(w if i == 0 or w[:1].islower() or w.startswith("{") else "{}" for i, w in enumerate(words))
 
 
 def _json_style(raw: bytes) -> Optional[tuple[Any, bool, tuple[str, str]]]:
@@ -208,29 +210,29 @@ class UzAnswers:
         data, ensure_ascii, separators = styled
         if not isinstance(data, dict):
             return None
-        route = self._route(scope)
+        where = (self._route(scope), status)  # what the log may say: the route and the status, never the person
         changed = False
         if status >= 400:
             if "detail" in data:
-                data["detail"], c = self._walk(data["detail"], route, in_detail=True)
+                data["detail"], c = self._walk(data["detail"], where, in_detail=True)
                 changed |= c
             if isinstance(data.get("message"), str):
-                data["message"], c = self._text(data["message"], route)
+                data["message"], c = self._text(data["message"], where)
                 changed |= c
         elif isinstance(data.get("message"), str):
-            data["message"], changed = self._text(data["message"], route)
+            data["message"], changed = self._text(data["message"], where)
         if not changed:
             return None
         return json.dumps(data, ensure_ascii=ensure_ascii, separators=separators).encode("utf-8")
 
-    def _walk(self, value: Any, route: str, in_detail: bool = False):
+    def _walk(self, value: Any, where: tuple[str, int], in_detail: bool = False):
         """Strings of a refusal: ``detail`` itself, ``message`` and ``msg`` at any depth; never ``code``, ``loc``, ``input``, ``ctx`` and the like."""
         if isinstance(value, str):
-            return self._text(value, route) if in_detail else (value, False)
+            return self._text(value, where) if in_detail else (value, False)
         if isinstance(value, list):
             changed = False
             for i, item in enumerate(value):
-                value[i], c = self._walk(item, route, in_detail=in_detail)
+                value[i], c = self._walk(item, where, in_detail=in_detail)
                 changed |= c
             return value, changed
         if isinstance(value, dict):
@@ -239,27 +241,27 @@ class UzAnswers:
                 if key in ("code", "loc", "input", "ctx", "type", "url"):
                     continue
                 if key in ("message", "msg", "detail"):
-                    value[key], c = self._walk(item, route, in_detail=True)
+                    value[key], c = self._walk(item, where, in_detail=True)
                 else:
-                    value[key], c = self._walk(item, route, in_detail=False)
+                    value[key], c = self._walk(item, where, in_detail=False)
                 changed |= c
             return value, changed
         return value, False
 
-    def _text(self, text: str, route: str):
+    def _text(self, text: str, where: tuple[str, int]):
         found = self.dictionary.find(text)
         if found is not None:
             return found, found != text
         if _CYRILLIC.search(text):
-            self._miss(text, route)
+            self._miss(text, where)
         return text, False
 
-    def _miss(self, text: str, route: str) -> None:
+    def _miss(self, text: str, where: tuple[str, int]) -> None:
         key = _skeleton(text)
         if key in self._missed or len(self._missed) >= MAX_MISSES:
             return
         self._missed.add(key)
-        log.warning("uz_miss route=%s text=%r", route, key)
+        log.warning("uz_miss route=%s status=%s text=%r", where[0], where[1], key)
 
     @staticmethod
     def _route(scope) -> str:

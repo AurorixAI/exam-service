@@ -5,6 +5,7 @@ refusal without its twin fails the build here.  No database.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -98,3 +99,16 @@ def test_a_phrase_with_its_values_finds_exactly_its_own_row():
 def test_the_dictionary_of_the_service_loads_as_the_layer_loads_it():
     d = uz_answers.load_dictionary()
     assert len(d.exact) + len(d.templates) == len(ROWS)
+
+
+# The layer is ONE file in two services (exam-service and diagnostic-service), byte for byte.  Whoever changes it writes the new fingerprint into the guard of BOTH services.
+UZ_ANSWERS_SHA256 = "6f042b94a9e5545628938c97f7b81c6fdc352511c212037e8bdfef28c6b589f4"
+OTHER_SERVICE = "diagnostic-service"
+
+
+def test_the_layer_is_the_same_file_in_both_services():
+    now = hashlib.sha256((ROOT / "src/core/uz_answers.py").read_bytes()).hexdigest()
+    assert now == UZ_ANSWERS_SHA256, (
+        f"src/core/uz_answers.py is not the file the fingerprint names ({now}). It is one file byte for byte in diagnostic-service and in {OTHER_SERVICE}: "
+        f"put the same file into {OTHER_SERVICE} and write the new fingerprint into tests/test_uz_answers_guard.py of both services."
+    )
