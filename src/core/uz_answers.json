@@ -1,0 +1,698 @@
+[
+ {
+  "ru": "В варианте №{0} два задания имеют идентификатор {1}",
+  "uz": "Variant №{0}: ikkita masalaning identifikatori bir xil ({1})"
+ },
+ {
+  "ru": "В варианте №{0} должны быть настроены все задания",
+  "uz": "Variant №{0}: barcha masalalar sozlanishi kerak"
+ },
+ {
+  "ru": "В печатном экзамене нет лобби и электронных сессий учеников",
+  "uz": "Bosma imtihonda kutish zali va oʻquvchilarning elektron seanslari yoʻq"
+ },
+ {
+  "ru": "Вариант не найден",
+  "uz": "Variant topilmadi"
+ },
+ {
+  "ru": "Вариант №{0} в этом экзамене не найден",
+  "uz": "Variant №{0} bu imtihonda topilmadi"
+ },
+ {
+  "ru": "Внутренняя связка сервисов не настроена",
+  "uz": "Xizmatlararo ichki ulanish sozlanmagan"
+ },
+ {
+  "ru": "Восстановить можно только экзамен из архива",
+  "uz": "Faqat arxivdagi imtihonni tiklash mumkin"
+ },
+ {
+  "ru": "Время экзамена истекло. Ваши сохранённые ответы отправлены на проверку.",
+  "uz": "Imtihon vaqti tugadi. Saqlangan javoblaringiz tekshirishga yuborildi."
+ },
+ {
+  "ru": "Вы уже завершили этот экзамен. Повторное прохождение недоступно.",
+  "uz": "Siz bu imtihonni allaqachon yakunlagansiz. Qayta topshirib boʻlmaydi."
+ },
+ {
+  "ru": "Выберите место для ответа в задании {0}",
+  "uz": "Masala uchun javob joyini tanlang: {0}"
+ },
+ {
+  "ru": "Выберите тип ответа для задания {0}",
+  "uz": "Masala uchun javob turini tanlang: {0}"
+ },
+ {
+  "ru": "Выбранная задача не найдена в базе",
+  "uz": "Tanlangan masala bazada topilmadi"
+ },
+ {
+  "ru": "Выбранного занятия нет в расписании этой группы",
+  "uz": "Tanlangan dars bu guruh jadvalida yoʻq"
+ },
+ {
+  "ru": "Гибридный формат будет доступен после настройки ввода бумажных ответов",
+  "uz": "Gibrid format qogʻozdagi javoblarni kiritish sozlangandan keyin ishlaydi"
+ },
+ {
+  "ru": "Группа не найдена",
+  "uz": "Guruh topilmadi"
+ },
+ {
+  "ru": "Группа экзамена изменилась, повторите",
+  "uz": "Imtihon guruhi oʻzgardi, qayta urinib koʻring"
+ },
+ {
+  "ru": "Дата урока должна иметь формат YYYY-MM-DD",
+  "uz": "Dars sanasi YYYY-MM-DD koʻrinishida boʻlishi kerak"
+ },
+ {
+  "ru": "Для лобби выберите конкретное занятие в расписании",
+  "uz": "Kutish zali uchun jadvaldan aniq darsni tanlang"
+ },
+ {
+  "ru": "Для печати доступен только рисунок из библиотеки ALGO",
+  "uz": "Bosma uchun faqat ALGO kutubxonasidagi rasm ishlatiladi"
+ },
+ {
+  "ru": "Для экзамена в лобби выберите новое занятие и подтвердите перенос",
+  "uz": "Kutish zalidagi imtihon uchun yangi darsni tanlang va koʻchirishni tasdiqlang"
+ },
+ {
+  "ru": "Доли сложности должны быть неотрицательными числами",
+  "uz": "Qiyinlik ulushlari manfiy boʻlmagan raqamlar boʻlishi kerak"
+ },
+ {
+  "ru": "Дублирующийся номер варианта: {0}",
+  "uz": "Variant raqami takrorlangan: {0}"
+ },
+ {
+  "ru": "Завершить можно только запущенный экзамен",
+  "uz": "Faqat ishga tushirilgan imtihonni yakunlash mumkin"
+ },
+ {
+  "ru": "Задание {0} нельзя вывести как тест: требуется от 2 до {1} вариантов",
+  "uz": "Masalani ({0}) test shaklida chiqarib boʻlmaydi. Javob variantlari: kamida 2 ta, koʻpi bilan {1} ta"
+ },
+ {
+  "ru": "Задача для замены не найдена в варианте",
+  "uz": "Almashtiriladigan masala variantda topilmadi"
+ },
+ {
+  "ru": "Задача не найдена",
+  "uz": "Masala topilmadi"
+ },
+ {
+  "ru": "Замена задач возможна только в черновике",
+  "uz": "Masalalarni almashtirish faqat qoralamada mumkin"
+ },
+ {
+  "ru": "Заменяющий преподаватель может только проводить экзамен своего урока",
+  "uz": "Almashtiruvchi oʻqituvchi faqat oʻz darsining imtihonini oʻtkaza oladi"
+ },
+ {
+  "ru": "Занятие уже прошло или отменено — выберите другое",
+  "uz": "Dars allaqachon oʻtgan yoki bekor qilingan — boshqasini tanlang"
+ },
+ {
+  "ru": "Запрос должен приходить с сайта ALGO",
+  "uz": "Soʻrov ALGO saytidan kelishi kerak"
+ },
+ {
+  "ru": "К экзамену уже присоединились ученики. Для нового занятия создайте копию экзамена.",
+  "uz": "Imtihonga oʻquvchilar allaqachon qoʻshilgan. Yangi dars uchun imtihon nusxasini yarating."
+ },
+ {
+  "ru": "Каталог задач временно недоступен. Повторите попытку через минуту.",
+  "uz": "Masalalar katalogi vaqtincha ishlamayapti. Bir daqiqadan keyin qayta urinib koʻring."
+ },
+ {
+  "ru": "Каталог задач отклонил запрос. Сообщите в поддержку, если ошибка повторяется.",
+  "uz": "Masalalar katalogi soʻrovni rad etdi. Xato takrorlansa, yordamga xabar bering."
+ },
+ {
+  "ru": "Ключ доступен администратору только после завершения экзамена",
+  "uz": "Javoblar administratorga faqat imtihon yakunlangandan keyin koʻrinadi"
+ },
+ {
+  "ru": "На это занятие уже назначен другой открытый экзамен",
+  "uz": "Bu darsga boshqa ochiq imtihon allaqachon tayinlangan"
+ },
+ {
+  "ru": "На это занятие уже назначен экзамен «{0}». Сначала перенесите или завершите его.",
+  "uz": "Bu darsga «{0}» imtihoni allaqachon tayinlangan. Avval uni koʻchiring yoki yakunlang."
+ },
+ {
+  "ru": "Название экзамена не может состоять только из пробелов",
+  "uz": "Imtihon nomi faqat boʻsh joylardan iborat boʻlishi mumkin emas"
+ },
+ {
+  "ru": "Назначенное занятие уже прошло. Обратитесь к преподавателю.",
+  "uz": "Tayinlangan dars allaqachon oʻtgan. Oʻqituvchiga murojaat qiling."
+ },
+ {
+  "ru": "Назначенный урок отменён. Экзамен недоступен.",
+  "uz": "Tayinlangan dars bekor qilingan. Imtihonni ochib boʻlmaydi."
+ },
+ {
+  "ru": "Назначить или перенести экзамен можно только до его запуска",
+  "uz": "Imtihonni faqat boshlanishidan oldin tayinlash yoki koʻchirish mumkin"
+ },
+ {
+  "ru": "Настройка бланка доступна только до подготовки печатного комплекта",
+  "uz": "Blankni sozlash faqat bosma toʻplam tayyorlanishidan oldin mumkin"
+ },
+ {
+  "ru": "Настройки должны быть заданы для каждого варианта экзамена",
+  "uz": "Imtihonning har bir varianti uchun sozlamalar berilishi kerak"
+ },
+ {
+  "ru": "Начало периода не может быть позже его окончания",
+  "uz": "Davr boshi uning oxiridan keyin boʻlishi mumkin emas"
+ },
+ {
+  "ru": "Начать можно только подготовленный печатный экзамен",
+  "uz": "Faqat tayyorlangan bosma imtihonni boshlash mumkin"
+ },
+ {
+  "ru": "Начать можно только экзамен, открытый в лобби",
+  "uz": "Faqat kutish zalida ochilgan imtihonni boshlash mumkin"
+ },
+ {
+  "ru": "Не найдено в каталоге задач",
+  "uz": "Masalalar katalogida topilmadi"
+ },
+ {
+  "ru": "Не найдено задач. Проверьте, что задачи оцифрованы и активны.",
+  "uz": "Masalalar topilmadi. Masalalar raqamlashtirilgani va faol ekanini tekshiring."
+ },
+ {
+  "ru": "Не найдены настройки вариантов для печати",
+  "uz": "Chop etish uchun variantlar sozlamalari topilmadi"
+ },
+ {
+  "ru": "Не удалось выдать код доступа к экзамену. Повторите попытку",
+  "uz": "Imtihonga kirish kodini berib boʻlmadi. Qayta urinib koʻring"
+ },
+ {
+  "ru": "Не удалось подтвердить права доступа",
+  "uz": "Ruxsat huquqlarini tasdiqlab boʻlmadi"
+ },
+ {
+  "ru": "Не удалось получить рисунок для печатного бланка. Повторите попытку.",
+  "uz": "Bosma blank uchun rasmni olib boʻlmadi. Qayta urinib koʻring."
+ },
+ {
+  "ru": "Не удалось проверить группу",
+  "uz": "Guruhni tekshirib boʻlmadi"
+ },
+ {
+  "ru": "Не удалось проверить доступ к группам. Повторите попытку.",
+  "uz": "Guruhlarga ruxsatni tekshirib boʻlmadi. Qayta urinib koʻring."
+ },
+ {
+  "ru": "Не удалось проверить доступ к группе. Повторите попытку.",
+  "uz": "Guruhga ruxsatni tekshirib boʻlmadi. Qayta urinib koʻring."
+ },
+ {
+  "ru": "Не удалось проверить доступ к урокам замены. Повторите попытку.",
+  "uz": "Almashtirish darslariga ruxsatni tekshirib boʻlmadi. Qayta urinib koʻring."
+ },
+ {
+  "ru": "Не удалось проверить доступ к ученику",
+  "uz": "Oʻquvchiga ruxsatni tekshirib boʻlmadi"
+ },
+ {
+  "ru": "Не удалось проверить доступ к ученику. Повторите попытку.",
+  "uz": "Oʻquvchiga ruxsatni tekshirib boʻlmadi. Qayta urinib koʻring."
+ },
+ {
+  "ru": "Не удалось проверить замену — повторите",
+  "uz": "Almashtirishni tekshirib boʻlmadi — qayta urinib koʻring"
+ },
+ {
+  "ru": "Не удалось проверить занятие в расписании",
+  "uz": "Jadvaldagi darsni tekshirib boʻlmadi"
+ },
+ {
+  "ru": "Не удалось проверить занятие в расписании. Повторите попытку.",
+  "uz": "Jadvaldagi darsni tekshirib boʻlmadi. Qayta urinib koʻring."
+ },
+ {
+  "ru": "Не удалось проверить принадлежность к группе",
+  "uz": "Guruh aʼzoligini tekshirib boʻlmadi"
+ },
+ {
+  "ru": "Не удалось проверить принадлежность к группе. Повторите попытку.",
+  "uz": "Guruh aʼzoligini tekshirib boʻlmadi. Qayta urinib koʻring."
+ },
+ {
+  "ru": "Не удалось проверить статус назначенного урока",
+  "uz": "Tayinlangan dars holatini tekshirib boʻlmadi"
+ },
+ {
+  "ru": "Не удалось проверить статус урока",
+  "uz": "Dars holatini tekshirib boʻlmadi"
+ },
+ {
+  "ru": "Не удалось проверить статус урока. Повторите попытку.",
+  "uz": "Dars holatini tekshirib boʻlmadi. Qayta urinib koʻring."
+ },
+ {
+  "ru": "Не удалось создать единственную попытку ученика",
+  "uz": "Oʻquvchining yagona urinishini yaratib boʻlmadi"
+ },
+ {
+  "ru": "Не удалось сформировать ключ преподавателя",
+  "uz": "Oʻqituvchi uchun javoblarni tayyorlab boʻlmadi"
+ },
+ {
+  "ru": "Не удалось сформировать печатный бланк",
+  "uz": "Bosma blankni tayyorlab boʻlmadi"
+ },
+ {
+  "ru": "Не удалось сформировать предпросмотр печатного бланка",
+  "uz": "Bosma blankni oldindan koʻrishni tayyorlab boʻlmadi"
+ },
+ {
+  "ru": "Недействительный внутренний токен сервиса",
+  "uz": "Xizmatning ichki tokeni yaroqsiz"
+ },
+ {
+  "ru": "Недостаточно прав для работы с экзаменами",
+  "uz": "Imtihonlar bilan ishlash uchun ruxsat yetarli emas"
+ },
+ {
+  "ru": "Некорректная настройка задания {0}",
+  "uz": "Masala sozlamasi notoʻgʻri: {0}"
+ },
+ {
+  "ru": "Нельзя архивировать группу: экзамен {0} уже идёт или имеет попытки учеников",
+  "uz": "Guruhni arxivga olib boʻlmaydi: imtihon {0} allaqachon boshlangan yoki oʻquvchilar urinishlari bor"
+ },
+ {
+  "ru": "Нельзя открыть лобби для экзамена без группы. Сначала привяжите экзамен к группе.",
+  "uz": "Guruhsiz imtihon uchun kutish zalini ochib boʻlmaydi. Avval imtihonni guruhga biriktiring."
+ },
+ {
+  "ru": "Нельзя отменить урок: экзамен {0} уже запущен или имеет попытки учеников.",
+  "uz": "Darsni bekor qilib boʻlmaydi: imtihon {0} allaqachon boshlangan yoki oʻquvchilar urinishlari bor."
+ },
+ {
+  "ru": "Нельзя прекратить регулярные занятия: экзамен {0} уже активен или имеет попытки учеников.",
+  "uz": "Muntazam darslarni toʻxtatib boʻlmaydi: imtihon {0} allaqachon faol yoki oʻquvchilar urinishlari bor."
+ },
+ {
+  "ru": "Неподдерживаемая версия структуры печатного бланка",
+  "uz": "Bosma blank tuzilmasining bu versiyasi qoʻllab-quvvatlanmaydi"
+ },
+ {
+  "ru": "Нет доступа к выбранному занятию",
+  "uz": "Tanlangan darsga ruxsat yoʻq"
+ },
+ {
+  "ru": "Нет доступа к попытке экзамена",
+  "uz": "Imtihon urinishiga ruxsat yoʻq"
+ },
+ {
+  "ru": "Нет доступа к проверке групп и уроков. Войдите заново или обратитесь к администратору центра.",
+  "uz": "Guruhlar va darslarni tekshirishga ruxsat yoʻq. Qaytadan kiring yoki markaz administratoriga murojaat qiling."
+ },
+ {
+  "ru": "Нет доступа к проверке замены. Войдите заново или обратитесь к администратору центра.",
+  "uz": "Almashtirishni tekshirishga ruxsat yoʻq. Qaytadan kiring yoki markaz administratoriga murojaat qiling."
+ },
+ {
+  "ru": "Нет доступа к ученику",
+  "uz": "Oʻquvchiga ruxsat yoʻq"
+ },
+ {
+  "ru": "Нет доступа к этой группе",
+  "uz": "Bu guruhga ruxsat yoʻq"
+ },
+ {
+  "ru": "Нет доступа к этому экзамену",
+  "uz": "Bu imtihonga ruxsatingiz yoʻq"
+ },
+ {
+  "ru": "Нет доступных задач для замены",
+  "uz": "Almashtirish uchun masalalar yoʻq"
+ },
+ {
+  "ru": "Нет сданных работ — отчёт не может быть сформирован",
+  "uz": "Topshirilgan ishlar yoʻq — hisobotni shakllantirib boʻlmaydi"
+ },
+ {
+  "ru": "Нужна полная структура печатного бланка",
+  "uz": "Bosma blankning toʻliq tuzilmasi kerak"
+ },
+ {
+  "ru": "Ограничения входа можно сбросить только для открытого экзамена",
+  "uz": "Kirish cheklovlarini faqat ochiq imtihonda tozalash mumkin"
+ },
+ {
+  "ru": "Отменить проведение можно только до запуска экзамена",
+  "uz": "Oʻtkazishni faqat imtihon ishga tushirilishidan oldin bekor qilish mumkin"
+ },
+ {
+  "ru": "Отчёт ещё не сгенерирован. Вызовите POST /exams/{exam_id}/report",
+  "uz": "Hisobot hali yaratilmagan. POST /exams/{exam_id}/report ni chaqiring"
+ },
+ {
+  "ru": "Отчёт по этому экзамену уже обновлялся совсем недавно. Повторное обновление будет доступно примерно через {0} мин. Текущий отчёт можно открыть без повторного формирования.",
+  "uz": "Bu imtihon hisoboti yaqinda yangilangan. Qayta yangilash taxminan {0} daqiqadan keyin mumkin boʻladi. Joriy hisobotni qayta shakllantirmasdan ochish mumkin."
+ },
+ {
+  "ru": "Отчёт по этому экзамену уже формируется. Подождите около минуты и обновите страницу.",
+  "uz": "Bu imtihon hisoboti allaqachon shakllantirilmoqda. Taxminan bir daqiqa kuting va sahifani yangilang."
+ },
+ {
+  "ru": "Параграфы не найдены в textbook_toc",
+  "uz": "textbook_toc da paragraflar topilmadi"
+ },
+ {
+  "ru": "Параметр листа ответов должен быть логическим",
+  "uz": "Javoblar varaqasi parametri mantiqiy qiymat (ha/yoʻq) boʻlishi kerak"
+ },
+ {
+  "ru": "Передан ответ для задания, которого нет в варианте",
+  "uz": "Variantda yoʻq masala uchun javob yuborilgan"
+ },
+ {
+  "ru": "Переименование доступно только для черновика. Для проведённого, подготовленного или архивного экзамена создайте копию.",
+  "uz": "Nomini faqat qoralamada oʻzgartirish mumkin. Oʻtkazilgan, tayyorlangan yoki arxivdagi imtihon uchun nusxa yarating."
+ },
+ {
+  "ru": "Печатный комплект для этого экзамена ещё не подготовлен",
+  "uz": "Bu imtihon uchun bosma toʻplam hali tayyorlanmagan"
+ },
+ {
+  "ru": "Печатный комплект для этого экзамена уже подготовлен",
+  "uz": "Bu imtihon uchun bosma toʻplam allaqachon tayyorlangan"
+ },
+ {
+  "ru": "Печатный комплект можно подготовить только из черновика",
+  "uz": "Bosma toʻplamni faqat qoralamadan tayyorlash mumkin"
+ },
+ {
+  "ru": "Печатный комплект недоступен для проведения",
+  "uz": "Bosma toʻplamni oʻtkazish uchun ochib boʻlmaydi"
+ },
+ {
+  "ru": "Печатный комплект отменён и больше не доступен",
+  "uz": "Bosma toʻplam bekor qilingan va endi ochib boʻlmaydi"
+ },
+ {
+  "ru": "Печатный комплект уже был создан. Для нового занятия создайте копию экзамена",
+  "uz": "Bosma toʻplam allaqachon yaratilgan. Yangi dars uchun imtihon nusxasini yarating"
+ },
+ {
+  "ru": "Печатный комплект уже зафиксирован. Для изменений создайте копию экзамена",
+  "uz": "Bosma toʻplam allaqachon oʻzgarmas holda saqlangan. Oʻzgartirish uchun imtihon nusxasini yarating"
+ },
+ {
+  "ru": "Печатный комплект уже зафиксирован. Скачайте его из карточки экзамена",
+  "uz": "Bosma toʻplam allaqachon oʻzgarmas holda saqlangan. Uni imtihon kartochkasidan yuklab oling"
+ },
+ {
+  "ru": "Печатный экзамен запускается кнопкой «Начать печатный экзамен».",
+  "uz": "Bosma imtihon «Bosma imtihonni boshlash» tugmasi bilan ishga tushiriladi."
+ },
+ {
+  "ru": "Печатный экзамен не использует лобби. Подготовьте печатный комплект для занятия.",
+  "uz": "Bosma imtihonda kutish zali ishlatilmaydi. Dars uchun bosma toʻplamni tayyorlang."
+ },
+ {
+  "ru": "Печатный экзамен уже начат или больше не готов к началу",
+  "uz": "Bosma imtihon allaqachon boshlangan yoki endi boshlashga tayyor emas"
+ },
+ {
+  "ru": "Попытка сейчас обрабатывается другим запросом. Подождите несколько секунд и повторите.",
+  "uz": "Urinish hozir boshqa soʻrov tomonidan qayta ishlanmoqda. Bir necha soniya kutib, qayta urinib koʻring."
+ },
+ {
+  "ru": "Порог нельзя изменить: экзамен уже начался",
+  "uz": "Oʻtish chegarasini oʻzgartirib boʻlmaydi: imtihon allaqachon boshlangan"
+ },
+ {
+  "ru": "Предпросмотр доступен только до подготовки печатного комплекта",
+  "uz": "Oldindan koʻrish faqat bosma toʻplam tayyorlanishidan oldin mumkin"
+ },
+ {
+  "ru": "Просмотр мониторинга экзаменов доступен только администратору",
+  "uz": "Imtihonlar monitoringini faqat administrator koʻra oladi"
+ },
+ {
+  "ru": "Разбор заданий будет доступен после завершения экзамена",
+  "uz": "Masalalar tahlili imtihon yakunlangandan keyin koʻrinadi"
+ },
+ {
+  "ru": "Размер рисунка для задания {0} недопустим для печати",
+  "uz": "Masala {0}: rasm oʻlchami bosma uchun yaroqsiz"
+ },
+ {
+  "ru": "Распределение сложности должно содержать числа",
+  "uz": "Qiyinlik taqsimoti raqamlardan iborat boʻlishi kerak"
+ },
+ {
+  "ru": "Рисунок для задания {0} должен быть PNG или JPEG",
+  "uz": "Masala {0}: rasm PNG yoki JPEG boʻlishi kerak"
+ },
+ {
+  "ru": "Рисунок для задания {0} не найден",
+  "uz": "Masala {0}: rasm topilmadi"
+ },
+ {
+  "ru": "Сейчас формируются другие отчёты и печатные файлы. Подождите немного и повторите.",
+  "uz": "Hozir boshqa hisobotlar va bosma fayllar tayyorlanmoqda. Biroz kuting va qayta urinib koʻring."
+ },
+ {
+  "ru": "Сервер временно перегружен. Подождите несколько секунд и повторите.",
+  "uz": "Server vaqtincha band. Bir necha soniya kutib, qayta urinib koʻring."
+ },
+ {
+  "ru": "Сервер сейчас обслуживает много запросов преподавателей. Подождите несколько секунд и повторите.",
+  "uz": "Server hozir oʻqituvchilarning koʻp soʻrovlarini bajarmoqda. Bir necha soniya kutib, qayta urinib koʻring."
+ },
+ {
+  "ru": "Сервис авторизации временно недоступен. Повторите попытку.",
+  "uz": "Avtorizatsiya xizmati vaqtincha ishlamayapti. Qayta urinib koʻring."
+ },
+ {
+  "ru": "Сессия не активна",
+  "uz": "Seans faol emas"
+ },
+ {
+  "ru": "Сессия не найдена",
+  "uz": "Seans topilmadi"
+ },
+ {
+  "ru": "Сессия не найдена или удалена преподавателем",
+  "uz": "Seans topilmadi yoki oʻqituvchi tomonidan olib tashlangan"
+ },
+ {
+  "ru": "Слишком много попыток. Подождите {0} мин и попробуйте снова.",
+  "uz": "Urinishlar juda koʻp. {0} daqiqa kutib, qayta urinib koʻring."
+ },
+ {
+  "ru": "Слишком много попыток. Подождите минуту и попробуйте снова.",
+  "uz": "Urinishlar juda koʻp. Bir daqiqa kutib, qayta urinib koʻring."
+ },
+ {
+  "ru": "Сначала завершите активный экзамен или дождитесь окончания попыток учеников.",
+  "uz": "Avval faol imtihonni yakunlang yoki oʻquvchilar urinishlari tugashini kuting."
+ },
+ {
+  "ru": "Сначала завершите экзамен, затем его можно архивировать",
+  "uz": "Avval imtihonni yakunlang, keyin uni arxivga olish mumkin"
+ },
+ {
+  "ru": "Сначала начните назначенный урок, затем запускайте экзамен",
+  "uz": "Avval tayinlangan darsni boshlang, keyin imtihonni ishga tushiring"
+ },
+ {
+  "ru": "Сначала отправьте экзамен в архив: окончательно удалить можно только архивный экзамен",
+  "uz": "Avval imtihonni arxivga yuboring: butunlay oʻchirish faqat arxivdagi imtihon uchun mumkin"
+ },
+ {
+  "ru": "Требуется аутентификация",
+  "uz": "Davom etish uchun tizimga qayta kiring"
+ },
+ {
+  "ru": "Требуется действующая авторизация",
+  "uz": "Davom etish uchun tizimga qayta kiring"
+ },
+ {
+  "ru": "У задания отсутствует идентификатор для печатного бланка",
+  "uz": "Masalada bosma blank uchun identifikator yoʻq"
+ },
+ {
+  "ru": "У печатного экзамена нет лобби и ученических онлайн-сессий.",
+  "uz": "Bosma imtihonda kutish zali va oʻquvchilarning onlayn seanslari yoʻq."
+ },
+ {
+  "ru": "У экзамена есть результаты учеников — его можно только отправить в архив",
+  "uz": "Imtihonda oʻquvchilar natijalari bor — uni faqat arxivga yuborish mumkin"
+ },
+ {
+  "ru": "У экзамена уже есть попытки учеников. Создайте копию экзамена, чтобы провести его для другого занятия или группы",
+  "uz": "Imtihonda oʻquvchilar urinishlari bor. Uni boshqa dars yoki guruhda oʻtkazish uchun imtihon nusxasini yarating"
+ },
+ {
+  "ru": "У экзамена указана некорректная дата занятия",
+  "uz": "Imtihonda dars sanasi notoʻgʻri koʻrsatilgan"
+ },
+ {
+  "ru": "Удалить можно только ученика, ожидающего старта в лобби",
+  "uz": "Faqat kutish zalida boshlanishni kutayotgan oʻquvchini olib tashlash mumkin"
+ },
+ {
+  "ru": "Укажите skill_ids или paragraph_ids",
+  "uz": "skill_ids yoki paragraph_ids ni koʻrsating"
+ },
+ {
+  "ru": "Укажите идентификатор или ФИО ученика",
+  "uz": "Oʻquvchining identifikatori yoki F.I.Sh. ni kiriting"
+ },
+ {
+  "ru": "Укажите короткую причину отмены проведения",
+  "uz": "Oʻtkazishni bekor qilish uchun qisqa sabab koʻrsating"
+ },
+ {
+  "ru": "Укажите хотя бы одну ненулевую долю сложности",
+  "uz": "Qiyinlikning kamida bitta nolga teng boʻlmagan ulushini kiriting"
+ },
+ {
+  "ru": "Управлять проведением экзамена может только преподаватель группы",
+  "uz": "Imtihonni oʻtkazishni faqat guruh oʻqituvchisi boshqara oladi"
+ },
+ {
+  "ru": "Учебник не найден или пуст",
+  "uz": "Darslik topilmadi yoki boʻsh"
+ },
+ {
+  "ru": "Ученик не найден",
+  "uz": "Oʻquvchi topilmadi"
+ },
+ {
+  "ru": "Ученик не найден в этой группе — проверьте имя или ID",
+  "uz": "Oʻquvchi bu guruhda topilmadi — ism yoki ID ni tekshiring"
+ },
+ {
+  "ru": "Учитель может работать только со своей группой",
+  "uz": "Oʻqituvchi faqat oʻz guruhi bilan ishlay oladi"
+ },
+ {
+  "ru": "Файл рисунка для задания {0} повреждён",
+  "uz": "Masala {0}: rasm fayli shikastlangan"
+ },
+ {
+  "ru": "Черновик изменился, повторите",
+  "uz": "Qoralama oʻzgardi, qayta urinib koʻring"
+ },
+ {
+  "ru": "Экзамен {0} уже нельзя безопасно вернуть в черновик",
+  "uz": "Imtihonni endi xavfsiz tarzda qoralamaga qaytarib boʻlmaydi: {0}"
+ },
+ {
+  "ru": "Экзамен вернётся в черновик, а код доступа будет закрыт.",
+  "uz": "Imtihon qoralamaga qaytadi, kirish kodi yopiladi."
+ },
+ {
+  "ru": "Экзамен ещё не назначен на занятие",
+  "uz": "Imtihon hali darsga tayinlanmagan"
+ },
+ {
+  "ru": "Экзамен ещё не начат преподавателем",
+  "uz": "Imtihonni oʻqituvchi hali boshlamagan"
+ },
+ {
+  "ru": "Экзамен ещё не сдан",
+  "uz": "Imtihon hali topshirilmagan"
+ },
+ {
+  "ru": "Экзамен завершён преподавателем до начала вашей попытки",
+  "uz": "Imtihon sizning urinishingiz boshlanishidan oldin oʻqituvchi tomonidan yakunlangan"
+ },
+ {
+  "ru": "Экзамен завершён. Ваши сохранённые ответы отправлены на проверку.",
+  "uz": "Imtihon yakunlandi. Saqlangan javoblaringiz tekshirishga yuborildi."
+ },
+ {
+  "ru": "Экзамен можно начать только в день назначенного занятия",
+  "uz": "Imtihonni faqat tayinlangan dars kunida boshlash mumkin"
+ },
+ {
+  "ru": "Экзамен находится в архиве. Сначала восстановите его, затем создайте копию.",
+  "uz": "Imtihon arxivda. Avval uni tiklang, keyin nusxa yarating."
+ },
+ {
+  "ru": "Экзамен не найден",
+  "uz": "Imtihon topilmadi"
+ },
+ {
+  "ru": "Экзамен не привязан к группе и не может быть начат",
+  "uz": "Imtihon guruhga biriktirilmagan, uni boshlab boʻlmaydi"
+ },
+ {
+  "ru": "Экзамен не привязан к конкретному занятию. Выберите урок в расписании перед открытием лобби.",
+  "uz": "Imtihon aniq darsga biriktirilmagan. Kutish zalini ochishdan oldin jadvaldan darsni tanlang."
+ },
+ {
+  "ru": "Экзамен не содержит вариантов",
+  "uz": "Imtihonda variantlar yoʻq"
+ },
+ {
+  "ru": "Экзамен создан до внедрения изоляции организаций и требует привязки к организации",
+  "uz": "Imtihon markazlarni ajratish joriy etilgunga qadar yaratilgan va markazga biriktirilishi kerak"
+ },
+ {
+  "ru": "Экзамен станет доступен после начала назначенного урока",
+  "uz": "Imtihon tayinlangan dars boshlangandan keyin ochiladi"
+ },
+ {
+  "ru": "Экзамен станет доступен после начала урока преподавателем",
+  "uz": "Imtihon oʻqituvchi darsni boshlagandan keyin ochiladi"
+ },
+ {
+  "ru": "Экзамен уже завершён. Повторное прохождение недоступно.",
+  "uz": "Imtihon allaqachon yakunlangan. Qayta topshirib boʻlmaydi."
+ },
+ {
+  "ru": "Экзамен уже завершён; ответы больше не изменяются",
+  "uz": "Imtihon allaqachon yakunlangan; javoblar endi oʻzgarmaydi"
+ },
+ {
+  "ru": "Экзамен уже завершён; сохранённые ответы отправлены на проверку",
+  "uz": "Imtihon allaqachon yakunlangan; saqlangan javoblar tekshirishga yuborilgan"
+ },
+ {
+  "ru": "Экзамен уже запущен или больше не находится в лобби",
+  "uz": "Imtihon allaqachon ishga tushirilgan yoki endi kutish zalida emas"
+ },
+ {
+  "ru": "Экзамен уже имеет попытки и не может быть изменён",
+  "uz": "Imtihonda allaqachon urinishlar bor, uni oʻzgartirib boʻlmaydi"
+ },
+ {
+  "ru": "Экзамен уже имеет попытки. Для нового проведения создайте копию",
+  "uz": "Imtihonda allaqachon urinishlar bor. Yangi oʻtkazish uchun nusxa yarating"
+ },
+ {
+  "ru": "Экзамен этого урока завершён.",
+  "uz": "Bu dars imtihoni yakunlangan."
+ },
+ {
+  "ru": "Эта задача уже есть в варианте. Выберите другую для замены",
+  "uz": "Bu masala variantda allaqachon bor. Almashtirish uchun boshqasini tanlang"
+ },
+ {
+  "ru": "Эта операция доступна только для экзамена в формате «Печать»",
+  "uz": "Bu amal faqat «Chop etish» formatidagi imtihonda bajariladi"
+ },
+ {
+  "ru": "Этот экзамен проводится по печатным бланкам в аудитории.",
+  "uz": "Bu imtihon auditoriyada bosma blanklar bilan oʻtkaziladi."
+ }
+]

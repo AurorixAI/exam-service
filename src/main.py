@@ -363,6 +363,15 @@ def create_app() -> FastAPI:
     async def health():
         return await health_ready()
 
+    # UZ-C3 В: the Uzbek text of a refusal. The OUTERMOST layer, so it is added LAST; without ALGO_UZ_TEXTS=1 the module is not even imported.
+    if os.getenv("ALGO_UZ_TEXTS") == "1":
+        try:
+            from src.core import uz_answers
+
+            uz_answers.install(app)
+        except Exception as exc:  # noqa: BLE001 - the service works in Russian whatever happens to the layer
+            log.error("uz_off: the Uzbek texts are not turned on (%s: %s)", type(exc).__name__, exc)
+
     return app
 
 
