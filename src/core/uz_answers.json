@@ -81,7 +81,7 @@
  },
  {
   "ru": "Доли сложности должны быть неотрицательными числами",
-  "uz": "Qiyinlik ulushlari manfiy boʻlmagan raqamlar boʻlishi kerak"
+  "uz": "Qiyinlik ulushlari manfiy boʻlmagan sonlar boʻlishi kerak"
  },
  {
   "ru": "Дублирующийся номер варианта: {0}",
@@ -129,7 +129,7 @@
  },
  {
   "ru": "Каталог задач отклонил запрос. Сообщите в поддержку, если ошибка повторяется.",
-  "uz": "Masalalar katalogi soʻrovni rad etdi. Xato takrorlansa, yordamga xabar bering."
+  "uz": "Masalalar katalogi soʻrovni rad etdi. Xato takrorlansa, yordam xizmatiga xabar bering."
  },
  {
   "ru": "Ключ доступен администратору только после завершения экзамена",
@@ -397,7 +397,7 @@
  },
  {
   "ru": "Печатный комплект недоступен для проведения",
-  "uz": "Bosma toʻplamni oʻtkazish uchun ochib boʻlmaydi"
+  "uz": "Bu bosma toʻplam boʻyicha imtihon oʻtkazib boʻlmaydi"
  },
  {
   "ru": "Печатный комплект отменён и больше не доступен",
@@ -453,7 +453,7 @@
  },
  {
   "ru": "Распределение сложности должно содержать числа",
-  "uz": "Qiyinlik taqsimoti raqamlardan iborat boʻlishi kerak"
+  "uz": "Qiyinlik taqsimoti sonlardan iborat boʻlishi kerak"
  },
  {
   "ru": "Рисунок для задания {0} должен быть PNG или JPEG",
@@ -677,7 +677,7 @@
  },
  {
   "ru": "Экзамен уже имеет попытки. Для нового проведения создайте копию",
-  "uz": "Imtihonda allaqachon urinishlar bor. Yangi oʻtkazish uchun nusxa yarating"
+  "uz": "Imtihonda allaqachon urinishlar bor. Qayta oʻtkazish uchun nusxa yarating"
  },
  {
   "ru": "Экзамен этого урока завершён.",
@@ -693,6 +693,6 @@
  },
  {
   "ru": "Этот экзамен проводится по печатным бланкам в аудитории.",
-  "uz": "Bu imtihon auditoriyada bosma blanklar bilan oʻtkaziladi."
+  "uz": "Bu imtihon xonada bosma blanklar bilan oʻtkaziladi."
  }
 ]
